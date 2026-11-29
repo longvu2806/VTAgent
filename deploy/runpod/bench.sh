@@ -6,6 +6,7 @@
 #   bash deploy/runpod/bench.sh --limit 3     # trial: 3 questions each
 #   bash deploy/runpod/bench.sh               # all questions, then results.tgz to download
 #   HEADERS=true MODES=false PREFIX=a5000_9b_r2 bash deploy/runpod/bench.sh   # R4 + R2 headers, no thinking
+#   CORPUS='data/corpus/*/docs/*' DATASET=data/corpus/dev_all.csv ... bash deploy/runpod/bench.sh
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -35,6 +36,13 @@ export VTAGENT_RERANK=true
 export VTAGENT_RERANK_DEVICE=cuda
 export VTAGENT_RERANKER_FILE=onnx/model_fp16.onnx
 export VTAGENT_PROMPT=v2
+
+# CORPUS (a glob): index the whole corpus first, so questions are asked against every
+# document a user's collection would hold, not only the ones the dataset names.
+if [ -n "${CORPUS:-}" ]; then
+  # shellcheck disable=SC2086  # the glob must expand
+  "$W/venv-app/bin/python" main.py ingest $CORPUS
+fi
 
 runs=()
 for thinking in $MODES; do
