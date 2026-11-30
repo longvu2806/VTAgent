@@ -53,6 +53,27 @@ def test_docx_keeps_paragraphs_and_tables_in_order(tmp_path):
     assert page.text.index("Điều 1") < page.text.index("| Thép") < page.text.index("Điều 2")
 
 
+def test_docx_whose_archive_uses_backslashes_is_read(tmp_path):
+    import zipfile
+
+    plain = tmp_path / "plain.docx"
+    document = docx.Document()
+    document.add_paragraph("Điều 1. Phạm vi điều chỉnh")
+    document.save(plain)
+    # As digitally signed DOCX from government portals: part names with '\' (only Linux
+    # Python keeps them as written, so the failure shows on the server, not on Windows).
+    signed = tmp_path / "signed.docx"
+    with zipfile.ZipFile(plain) as src, zipfile.ZipFile(signed, "w") as out:
+        for info in src.infolist():
+            data = src.read(info)
+            info.filename = info.filename.replace("/", "\\") if info.filename.startswith("docProps") else info.filename
+            out.writestr(info, data)
+
+    [page] = parse(signed)
+
+    assert "Điều 1. Phạm vi điều chỉnh" in page.text
+
+
 def test_pdf_without_text_layer_is_rejected(tmp_path):
     path = tmp_path / "scan.pdf"
     pdf = pymupdf.open()
