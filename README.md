@@ -203,7 +203,8 @@ The metrics, how each is computed and which are primary are specified in
   Turn metrics on and off in `tests/eval/score.toml` or with `--only` / `--skip`. The
   dataset is re-read, so a corrected dataset is scored without regenerating answers.
 - **RAGAS metrics** (`context_precision`, `context_recall`, `faithfulness`,
-  `answer_relevancy`, `factual_correctness`, `semantic_similarity`) use an LLM judge
+  `answer_relevancy`, `factual_correctness` with `factual_precision` / `factual_recall`,
+  `semantic_similarity`) use an LLM judge
   through any OpenAI-compatible API (DeepSeek directly, or OpenRouter) and bge-m3 on
   the local Ollama:
   1. In `.env`, set `VTAGENT_JUDGE_BASE_URL` (`https://api.deepseek.com` or

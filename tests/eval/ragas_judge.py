@@ -59,7 +59,10 @@ MAX_FAILURES_WITHOUT_SUCCESS = 5  # then the service is unreachable: skip the re
 # with the question fixes that (question 28: 0.0 → 1.0) and still scores wrong answers low.
 REFERENCE_FRAME = "Tình huống trong câu hỏi: {question}\nĐáp án: {reference}"
 EMBEDDING_ONLY = ("semantic_similarity",)  # needs no LLM, only the local embedding model
-NEEDS_REFERENCE = ("context_precision", "context_recall", "factual_correctness", "semantic_similarity")
+# One FactualCorrectness judgement (claims of the answer checked against the reference and
+# the reverse) yields all three, so they share one call per question.
+FACTUAL = ("factual_correctness", "factual_precision", "factual_recall")
+NEEDS_REFERENCE = ("context_precision", "context_recall", *FACTUAL, "semantic_similarity")
 NEEDS_CONTEXTS = ("context_precision", "context_recall", "faithfulness")
 
 DEFAULT_JUDGE = {
@@ -81,7 +84,8 @@ class Sample:
     reference: str
 
 
-Scorer = Callable[[str, Sample], Awaitable[float]]
+# A judge call returns one score, or for factual_correctness the scores of all of FACTUAL.
+Scorer = Callable[[str, Sample], Awaitable[float | dict[str, float | None]]]
 
 
 def judge(items: list[EvalItem], records: dict[str, RunRecord], metrics: list[str], scorer: Scorer,
@@ -97,15 +101,16 @@ def judge(items: list[EvalItem], records: dict[str, RunRecord], metrics: list[st
             continue
         sample = Sample(item.question, strip_labels(rec.answer), [c["text"] for c in rec.contexts],
                         item.expected_answer)
-        for metric in metrics:
-            if not _applies(metric, item, rec, params):
+        for call in dict.fromkeys(_call(m) for m in metrics):
+            wanted = [m for m in metrics if _call(m) == call and _applies(m, item, rec, params)]
+            keys = {m: _key(cache_tag, m, sample) for m in wanted}
+            if not keys:
                 continue
-            key = _key(cache_tag, metric, sample)
-            if key in cache:
-                scores.setdefault(item.id, {})[metric] = cache[key]
+            if all(k in cache for k in keys.values()):
+                scores.setdefault(item.id, {}).update({m: cache[k] for m, k in keys.items()})
             else:
-                jobs.append((item.id, metric, sample, key))
-    log.info("judge: %d scores cached, %d to request", sum(map(len, scores.values())), len(jobs))
+                jobs.append((item.id, call, sample, keys))
+    log.info("judge: %d scores cached, %d calls to request", sum(map(len, scores.values())), len(jobs))
     failures = asyncio.run(_run(jobs, scorer, scores, cache_path, concurrency)) if jobs else 0
     return scores, failures
 
@@ -125,11 +130,11 @@ def build_scorer(judge_cfg: dict, metrics: list[str], base_url: str, api_key: st
         "factual_correctness": lambda: rc.FactualCorrectness(llm=llm),
         "semantic_similarity": lambda: rc.SemanticSimilarity(embeddings=embeddings),
     }
-    objects = {name: factories[name]() for name in metrics}
+    objects = {call: factories[call]() for call in dict.fromkeys(_call(name) for name in metrics)}
     for obj in objects.values():
         adapt_prompts(obj)
 
-    async def score(name: str, s: Sample) -> float:
+    async def score(name: str, s: Sample) -> float | dict[str, float | None]:
         m = objects[name]
         if name == "context_precision":
             result = await m.ascore(user_input=s.question, reference=s.reference, retrieved_contexts=s.contexts)
@@ -141,12 +146,32 @@ def build_scorer(judge_cfg: dict, metrics: list[str], base_url: str, api_key: st
             result = await m.ascore(user_input=s.question, response=s.answer)
         elif name == "factual_correctness":
             framed = REFERENCE_FRAME.format(question=s.question, reference=s.reference)
-            result = await m.ascore(response=s.answer, reference=framed)
+            return await _factual(m, s.answer, framed)
         else:
             result = await m.ascore(reference=s.reference, response=s.answer)
         return result.value
 
     return score
+
+
+async def _factual(metric, answer: str, reference: str) -> dict[str, float | None]:
+    """The F1 of ``FactualCorrectness.ascore`` (same calls, same formula), plus its two
+    directions as plain shares: precision = answer claims supported by the reference,
+    recall = reference claims covered by the answer. RAGAS's own recall, TP / (TP + FN),
+    counts answer claims in the numerator, so it is not reported. None: no claims to judge."""
+    from ragas.metrics.utils import fbeta_score
+
+    answer_ok = await metric._decompose_and_verify_claims(answer, reference)
+    reference_ok = await metric._decompose_and_verify_claims(reference, answer)
+    tp, fp, fn = int(answer_ok.sum()), int((~answer_ok).sum()), int((~reference_ok).sum())
+    return {"factual_correctness": round(float(fbeta_score(tp, fp, fn, metric.beta)), 2),
+            "factual_precision": round(tp / len(answer_ok), 2) if len(answer_ok) else None,
+            "factual_recall": round(int(reference_ok.sum()) / len(reference_ok), 2) if len(reference_ok) else None}
+
+
+def _call(metric: str) -> str:
+    """The judge call that scores ``metric``."""
+    return "factual_correctness" if metric in FACTUAL else metric
 
 
 def adapt_prompts(metric_obj: object) -> None:
@@ -207,24 +232,27 @@ async def _run(jobs: list[tuple], scorer: Scorer, scores: dict, cache_path: Path
     with Progress(console=console) as progress:
         task = progress.add_task("judging", total=len(jobs))
 
-        async def one(item_id: str, metric: str, sample: Sample, key: str) -> None:
+        async def one(item_id: str, call: str, sample: Sample, keys: dict[str, str]) -> None:
             try:
                 async with semaphore:
                     if unreachable():
                         done["skipped"] += 1
                         return
-                    value = await scorer(metric, sample)
+                    result = await scorer(call, sample)
             except Exception as e:  # one bad verdict (e.g. malformed JSON) must not stop the others
                 done["failed"] += 1
-                log.warning("judge failed on question %s, %s: %s", item_id, metric, e)
+                log.warning("judge failed on question %s, %s: %s", item_id, call, e)
                 return
             finally:
                 progress.advance(task)
             done["ok"] += 1
-            value = None if value is None or math.isnan(value) else float(value)  # NaN: nothing to judge
-            scores.setdefault(item_id, {})[metric] = value
+            values = result if isinstance(result, dict) else {call: result}
             with cache_path.open("a", encoding="utf-8") as f:
-                f.write(json.dumps({"key": key, "id": item_id, "metric": metric, "score": value}) + "\n")
+                for metric, key in keys.items():
+                    value = values[metric]
+                    value = None if value is None or math.isnan(value) else float(value)  # NaN: nothing to judge
+                    scores.setdefault(item_id, {})[metric] = value
+                    f.write(json.dumps({"key": key, "id": item_id, "metric": metric, "score": value}) + "\n")
 
         await asyncio.gather(*(one(*job) for job in jobs))
     if done["skipped"]:

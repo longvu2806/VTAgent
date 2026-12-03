@@ -32,7 +32,7 @@ are computed through RAGAS in `ragas_judge.py`.
 | 3 | | nDCG@k | `ndcg_at_k` | Code | Secondary |
 | 4 | | Context Precision | `context_precision` | RAGAS | Secondary: cross-check of 1–3 |
 | 5 | | Context Recall | `context_recall` | RAGAS | Secondary: cross-check of 1 |
-| 6 | Answer Correctness | **Factual Correctness** | `factual_correctness` | RAGAS | ⭐ Primary |
+| 6 | Answer Correctness | **Factual Correctness** (with Factual Precision, Factual Recall) | `factual_correctness`, `factual_precision`, `factual_recall` | RAGAS | ⭐ Primary |
 | 7 | | Semantic Similarity | `semantic_similarity` | RAGAS (embeddings only) | Secondary |
 | 8 | | Number Match | `number_match` | Code | Secondary |
 | 9 | Grounding & Citation | **Faithfulness** | `faithfulness` | RAGAS | ⭐ Primary |
@@ -231,6 +231,20 @@ precision = TP / (TP + FP),  recall = TP / (TP + FN),  F1 = 2PR / (P + R)
 Applies to answerable questions with an `expected_answer`. A refusal of an answerable
 question scores 0. Listed as a failure when the score is 0.
 
+The same judge calls also give the two directions, to tell an answer that says too much
+from one that says too little:
+
+- `factual_precision` = answer claims supported by the reference / answer claims. Low
+  when the answer adds claims the reference lacks, *including correct details the short
+  reference leaves out*: read it next to `faithfulness`. In dev_r4h, 54 % of the
+  unsupported answer claims were backed by the retrieved chunks.
+- `factual_recall` = reference claims covered by the answer / reference claims: what the
+  answer misses. This is not RAGAS's recall above, whose numerator TP counts *answer*
+  claims, so a long answer raises it. F1 therefore is not exactly the harmonic mean of
+  these two.
+
+Either is not applicable (None) when its side yields no claims.
+
 ### 5.2 `semantic_similarity` (RAGAS, embeddings only): how close in meaning?
 
 Cosine similarity between the embeddings of the answer and the reference answer, using
@@ -363,7 +377,7 @@ Share of successful records cut at the LLM time limit (`VTAGENT_LLM_TIMEOUT_S`).
 ### Which questions are judged
 
 Only answerable questions; refusals of unanswerable ones are measured in code. Also:
-`context_precision`, `context_recall`, `factual_correctness` and `semantic_similarity`
+`context_precision`, `context_recall`, the three factual metrics and `semantic_similarity`
 need an `expected_answer`; the context metrics and `faithfulness` need retrieved chunks;
 `faithfulness` skips refusals and answers cut at the time limit (a cut repetition loop
 has no complete claims, and its verdict overflows `max_tokens`). A judge result of NaN
@@ -436,7 +450,7 @@ is free.
 |---|---|---|---|
 | `recall_at_k`, `mrr`, `ndcg_at_k` | yes | `evidence` | answerable |
 | `context_precision`, `context_recall` | yes | `expected_answer` | answerable with chunks |
-| `factual_correctness`, `semantic_similarity` | yes | `expected_answer` | answerable |
+| `factual_correctness`, `factual_precision`, `factual_recall`, `semantic_similarity` | yes | `expected_answer` | answerable |
 | `number_match` | yes | `key_points` | answerable, with numbers |
 | `faithfulness` | no | – | answerable, not refused, with chunks |
 | `citation_precision`, `citation_recall`, `citation_f1` | yes | `evidence` | answerable |

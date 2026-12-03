@@ -27,7 +27,7 @@ DEFAULT_PARAMS = {
 }
 LATENCY = "latency"
 JUDGE_METRICS = ("context_precision", "context_recall", "faithfulness", "answer_relevancy",
-                 "factual_correctness", "semantic_similarity")
+                 "factual_correctness", "factual_precision", "factual_recall", "semantic_similarity")
 GROUPS = {"ragas": JUDGE_METRICS}  # names that stand for several metrics in --only / --skip
 
 
@@ -203,6 +203,10 @@ METRICS = {m.name: m for m in [
     # Answer correctness
     Metric("factual_correctness", "Judge: claim-level F1 of the answer against the reference answer",
            None, ("expected_answer",), failed=lambda v: v == 0),
+    Metric("factual_precision", "Judge: share of the answer's claims supported by the reference answer",
+           None, ("expected_answer",)),
+    Metric("factual_recall", "Judge: share of the reference answer's claims covered by the answer",
+           None, ("expected_answer",)),
     Metric("semantic_similarity", "Embedding cosine similarity of answer and reference answer",
            None, ("expected_answer",)),
     Metric("number_match", "Share of numbers in the key points that appear in the answer",

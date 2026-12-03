@@ -28,6 +28,8 @@ context_precision = true    # RAGAS
 context_recall = true       # RAGAS
 # Answer correctness
 factual_correctness = true  # RAGAS
+factual_precision = true    # RAGAS, same judge calls as factual_correctness
+factual_recall = true       # RAGAS, same judge calls as factual_correctness
 semantic_similarity = true  # RAGAS, embeddings only (no API cost)
 number_match = true
 # Grounding and citation

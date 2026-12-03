@@ -1,11 +1,15 @@
 """RAGAS judge plumbing, offline: a fake scorer stands in for the judge API."""
 
+import asyncio
+
+import numpy as np
 import pytest
 
 from core.prompting import NOT_FOUND
 from tests.eval.dataset import EvalItem
 from tests.eval.metrics import DEFAULT_PARAMS
-from tests.eval.ragas_judge import DEFAULT_JUDGE, _embeddings, _llm, adapt_prompts, cache_tag, judge
+from tests.eval.ragas_judge import (DEFAULT_JUDGE, _embeddings, _factual, _llm, adapt_prompts, build_scorer,
+                                    cache_tag, judge)
 from tests.eval.runs import RunRecord
 
 CONTEXTS = [{"chunk_id": "c1", "text": "Người đủ 24 tuổi trở lên được lái xe khách 10 đến 30 chỗ."}]
@@ -89,6 +93,61 @@ def test_changed_inputs_are_judged_again(tmp_path):
     _judge(tmp_path, items, [RunRecord("1", "Q?", answer="y", contexts=CONTEXTS)], ["faithfulness"], scorer)
 
     assert len(scorer.calls) == 1
+
+
+FACTUAL_RESULT = {"factual_correctness": 0.5, "factual_precision": 0.4, "factual_recall": 0.75}
+
+
+def test_one_factual_call_scores_f1_precision_and_recall(tmp_path):
+    items = [EvalItem("1", "Q?", expected_answer="A")]
+    records = [RunRecord("1", "Q?", answer="x", contexts=CONTEXTS)]
+    scorer = FakeScorer(value=FACTUAL_RESULT)
+
+    scores, failures = _judge(tmp_path, items, records, ["factual_correctness", "factual_recall"], scorer)
+
+    assert failures == 0 and [m for m, _ in scorer.calls] == ["factual_correctness"]
+    assert scores == {"1": {"factual_correctness": 0.5, "factual_recall": 0.75}}
+
+    again = FakeScorer(value=FACTUAL_RESULT)
+    scores, _ = _judge(tmp_path, items, records, ["factual_correctness", "factual_recall"], again)
+    assert again.calls == [] and scores == {"1": {"factual_correctness": 0.5, "factual_recall": 0.75}}
+
+    added = FakeScorer(value=FACTUAL_RESULT)  # a metric missing from the cache re-judges the call once
+    scores, _ = _judge(tmp_path, items, records, list(FACTUAL_RESULT), added)
+    assert [m for m, _ in added.calls] == ["factual_correctness"]
+    assert scores == {"1": FACTUAL_RESULT}
+
+
+def test_factual_scores_follow_the_claim_verdicts():
+    class FakeFactualCorrectness:
+        beta = 1.0
+
+        async def _decompose_and_verify_claims(self, text, against):
+            verdicts = {"answer": [True, True, False, False, False], "reference": [True, False, False, False]}
+            return np.array(verdicts[text], dtype=bool)
+
+    scores = asyncio.run(_factual(FakeFactualCorrectness(), "answer", "reference"))
+
+    # TP 2, FP 3, FN 3: RAGAS F1 = 2·2 / (2·2 + 3 + 3) = 0.4; 1 of the 4 reference claims is covered
+    assert scores == {"factual_correctness": 0.4, "factual_precision": 0.4, "factual_recall": 0.25}
+
+
+def test_factual_scores_without_claims_are_not_applicable():
+    class NoClaims:
+        beta = 1.0
+
+        async def _decompose_and_verify_claims(self, text, against):
+            return np.array([], dtype=bool)
+
+    scores = asyncio.run(_factual(NoClaims(), "a", "b"))
+
+    assert scores == {"factual_correctness": 0.0, "factual_precision": None, "factual_recall": None}
+
+
+@pytest.mark.filterwarnings("ignore")
+def test_precision_and_recall_alone_build_the_factual_scorer():
+    build_scorer(DEFAULT_JUDGE, ["factual_precision", "factual_recall"], "http://127.0.0.1:9/v1", "test-key",
+                 "http://127.0.0.1:9", "bge-m3")  # never called; raises if the names are unknown
 
 
 def test_nan_verdict_counts_as_not_applicable(tmp_path):
