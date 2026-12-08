@@ -117,6 +117,43 @@ def test_structured_children_reach_the_llm_as_their_article(tmp_path, word_token
     assert "assemble" in answer.timings
 
 
+@pytest.mark.parametrize("workers", [1, 2])
+def test_ingest_many_parses_ahead_and_indexes_in_order(tmp_path, word_tokenizer, embedder, client, contract, workers):
+    other = tmp_path / "pl.docx"
+    document = docx.Document()
+    document.add_paragraph("Phụ lục 01. Danh mục hàng hóa.")
+    document.save(other)
+    unreadable = tmp_path / "scan.docx"
+    docx.Document().save(unreadable)  # no text
+    ingestor = _ingestor(tmp_path, word_tokenizer, embedder, client)
+    ingestor.parse_workers = workers  # 2: parsing in other processes
+
+    results = list(ingestor.ingest_many([contract, unreadable, other, contract]))
+
+    assert [p.name for p, _ in results] == ["hd.docx", "scan.docx", "pl.docx", "hd.docx"]
+    first, error, second, again = (r for _, r in results)
+    assert first.source == "hd.docx" and second.source == "pl.docx" and again == first  # the repeat is skipped
+    assert "no text layer" in str(error)
+    assert embedder.document_calls == 2
+
+
+def test_chunks_are_embedded_in_batches(tmp_path, word_tokenizer, embedder, client):
+    path = tmp_path / "hd.docx"
+    document = docx.Document()
+    for n in range(1, 6):
+        document.add_paragraph(f"Điều {n}. Nội dung điều {n}.")
+    document.save(path)
+    chunker = partial(split_structured, tokenizer=word_tokenizer, child_min=1, child_max=400, parent_max=1200,
+                      fallback_max=300)
+    ingestor = _ingestor(tmp_path, word_tokenizer, embedder, client, chunker=chunker)
+    ingestor.embed_batch_size = 2
+
+    record = ingestor.ingest(path)
+
+    assert record.n_chunks == 5 and embedder.document_calls == 3  # 2 + 2 + 1
+    assert client.count("test").count == 5
+
+
 def test_reingesting_same_file_skips_embedding(tmp_path, word_tokenizer, embedder, client, contract):
     ingestor = _ingestor(tmp_path, word_tokenizer, embedder, client)
     first = ingestor.ingest(contract)

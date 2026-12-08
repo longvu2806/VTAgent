@@ -58,6 +58,8 @@ def build_ingestor(s: Settings = default_settings) -> Ingestor:
         registry=build_registry(s),
         sparse_encoder=sparse_encoder(s),
         context_header=header,
+        parse_workers=s.parse_workers,
+        embed_batch_size=s.embed_batch_size,
     )
 
 

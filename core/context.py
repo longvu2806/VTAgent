@@ -27,7 +27,8 @@ def assemble(hits: list[RetrievedChunk], budget: int, count_tokens: Callable[[st
         new_cost = cost - sum(count_tokens(s.chunk.text) for s in siblings) + count_tokens(hit.chunk.parent_text)
         if new_cost > budget:
             continue
-        section = hit.chunk.section.split(SECTION_SEP)[0]  # the article, not the Khoản
+        # The section, not the item; collections indexed before parent_section held "Điều › Khoản".
+        section = hit.chunk.parent_section or hit.chunk.section.split(SECTION_SEP)[0]
         merged = replace(hit, chunk=replace(hit.chunk, text=hit.chunk.parent_text, section=section))
         sources = [merged if s is hit else s for s in sources if s is hit or s.chunk.parent_id != parent]
         cost = new_cost

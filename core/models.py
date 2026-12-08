@@ -19,13 +19,14 @@ class Chunk:
     page: int | None
     index: int  # position of the chunk within its document
     text: str
-    section: str = ""  # place in the document's structure, e.g. "Điều 8. … › Khoản 8" (R1+)
+    section: str = ""  # heading path in the document's outline, e.g. "Chương II › Điều 8. … › Khoản 8" (R1+)
     parent_id: str | None = None  # children of one parent share it (R1+)
     parent_text: str = ""  # the parent's text, stored with each child (SAD 7.x)
     document_id: str = ""  # the document the version belongs to; one version per document here
     title: str = ""  # the document's title, read from its opening (R2+)
     doc_number: str = ""  # the document's number, e.g. "389/2026/NĐ-CP" (R2+)
     header: str = ""  # R2 contextual header, embedded with the text; text itself stays verbatim
+    parent_section: str = ""  # the section the parent covers: ``section`` without the item (R1+)
 
 
 @dataclass(frozen=True)

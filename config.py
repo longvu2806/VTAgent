@@ -43,8 +43,13 @@ class Settings(BaseSettings):
     embedding_model: str = "bge-m3"
     tokenizer_name: str = "BAAI/bge-m3"  # must match embedding_model
 
+    # Ingest
+    parse_workers: int = 4  # files parsed in parallel processes ahead of embedding (parsing is CPU-bound)
+    embed_batch_size: int = 64  # chunks per embedding request (one request for a whole long law timed out)
+
     # Chunking (SAD Table 6.5): "fixed" = R0, windows of chunk_size tokens per page;
-    # "structured" = R1, parent–child chunks along Điều / Khoản / Điểm (SAD 6.2)
+    # "structured" = R1, parent–child chunks along the document's outline: Chương / Điều /
+    # Khoản / Điểm, numbered or markdown headings (SAD 6.2)
     chunking: Literal["fixed", "structured"] = "fixed"
     contextual_headers: bool = False  # R2: chunks embedded with document title and section (needs its own collection)
     chunk_size: int = 400  # tokens (fixed)

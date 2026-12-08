@@ -5,13 +5,14 @@ from __future__ import annotations
 import hashlib
 import shutil
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from core.models import Chunk, DocumentRecord, PageText
-from core.parsing import parse
+from core.parsing import UnsupportedDocumentError, parse
 from core.structure import extract_metadata
 from observability import log, timed
 
@@ -33,6 +34,8 @@ class Ingestor:
         registry: DocumentRegistry,
         sparse_encoder: SparseEncoder | None = None,
         context_header: Callable[[str, str, str], str] | None = None,
+        parse_workers: int = 1,
+        embed_batch_size: int = 64,
     ):
         self.files_dir = files_dir
         self.chunker = chunker  # split_pages_fixed (R0) or split_structured (R1), configured
@@ -41,21 +44,48 @@ class Ingestor:
         self.registry = registry
         self.sparse_encoder = sparse_encoder  # hybrid search (R3): BM25 or bge-m3 term weights
         self.context_header = context_header  # R2: (title, number, section) -> header; None: no header
+        self.parse_workers = parse_workers  # processes parsing files ahead of embedding (ingest_many)
+        self.embed_batch_size = embed_batch_size  # chunks per embedding request
         files_dir.mkdir(parents=True, exist_ok=True)
 
     def ingest(self, path: Path) -> DocumentRecord:
         """Index one file. A file already indexed into this collection is skipped."""
-        version_id = hashlib.sha256(path.read_bytes()).hexdigest()[:32]
-        if (record := self.registry.get(version_id)) is not None:
-            log.info("%s already indexed as %s, skipping", path.name, version_id)
-            return record
+        [(_, result)] = self.ingest_many([path])
+        if isinstance(result, UnsupportedDocumentError):
+            raise result
+        return result
 
-        with timed(f"parse {path.name}"):
-            pages = parse(path)
+    def ingest_many(self, paths: list[Path]) -> Iterator[tuple[Path, DocumentRecord | UnsupportedDocumentError]]:
+        """Index files in order, yielding each one's record, or the error if it cannot be read.
+        Parsing, the slow CPU-bound step, runs ahead in ``parse_workers`` processes; embedding
+        and storing stay here, one file at a time. A file already indexed is skipped."""
+        ids = {path: hashlib.sha256(path.read_bytes()).hexdigest()[:32] for path in paths}
+        pool = ProcessPoolExecutor(self.parse_workers) if self.parse_workers > 1 else ThreadPoolExecutor(1)
+        with pool:
+            parsed = {}
+            for path in paths:
+                if ids[path] not in parsed and self.registry.get(ids[path]) is None:
+                    parsed[ids[path]] = pool.submit(parse, path)
+            for path in paths:
+                version_id = ids[path]
+                if (record := self.registry.get(version_id)) is not None:
+                    log.info("%s already indexed as %s, skipping", path.name, version_id)
+                    yield path, record
+                    continue
+                try:
+                    pages = parsed[version_id].result()
+                except UnsupportedDocumentError as e:
+                    yield path, e
+                    continue
+                yield path, self._index(path, version_id, pages)
+
+    def _index(self, path: Path, version_id: str, pages: list[PageText]) -> DocumentRecord:
         chunks = self._chunk(version_id, path.name, pages)
         texts = [f"{c.header}\n{c.text}" if c.header else c.text for c in chunks]  # R2: the header is searched too
         with timed(f"embed {len(chunks)} chunks"):
-            vectors = self.embedder.embed_documents(texts)
+            # In batches: Ollama dropped a single request of 503 chunks (a 168-page law) after ~30 s.
+            vectors = [v for i in range(0, len(texts), self.embed_batch_size)
+                       for v in self.embedder.embed_documents(texts[i : i + self.embed_batch_size])]
         sparse = None
         if self.sparse_encoder is not None:
             with timed(f"sparse vectors for {len(chunks)} chunks"):
@@ -84,5 +114,5 @@ class Ingestor:
             header = "" if self.context_header is None else self.context_header(title, number, piece.section)
             chunks.append(Chunk(chunk_id, version_id, source, piece.page, index, piece.text,
                                 piece.section, parent_id, piece.parent_text, document_id=version_id,
-                                title=title, doc_number=number, header=header))
+                                title=title, doc_number=number, header=header, parent_section=piece.parent_section))
         return chunks

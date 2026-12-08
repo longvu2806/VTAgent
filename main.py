@@ -30,17 +30,14 @@ def main() -> None:
 
 
 def _ingest(paths: list[Path]) -> None:
-    ingestor = build_ingestor()
     for path in paths:
         if not path.is_file():
             console.print(f"[red]not found:[/] {path}")
-            continue
-        try:
-            record = ingestor.ingest(path)
-        except UnsupportedDocumentError as e:
-            console.print(f"[red]rejected:[/] {e}")
-            continue
-        console.print(f"[green]indexed[/] {record.source} → {record.version_id} ({record.n_chunks} chunks)")
+    for _, result in build_ingestor().ingest_many([p for p in paths if p.is_file()]):
+        if isinstance(result, UnsupportedDocumentError):
+            console.print(f"[red]rejected:[/] {result}")
+        else:
+            console.print(f"[green]indexed[/] {result.source} → {result.version_id} ({result.n_chunks} chunks)")
 
 
 def _ask(question: str) -> None:

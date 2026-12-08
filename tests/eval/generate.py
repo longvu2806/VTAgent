@@ -132,9 +132,9 @@ def _ingest(dataset: Dataset) -> None:
     missing = [str(d) for d in documents if not d.is_file()]
     if missing:
         raise SystemExit(f"documents named in the dataset were not found: {missing}")
-    ingestor = build_ingestor()
-    for document in documents:
-        ingestor.ingest(document)
+    for _, result in build_ingestor().ingest_many(documents):
+        if isinstance(result, Exception):
+            raise result
 
 
 if __name__ == "__main__":

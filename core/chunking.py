@@ -1,11 +1,13 @@
 """Chunking. R0: fixed-size token windows (SAD Table 6.5). R1: parent–child chunks along
-the document's structure — Điều / Khoản / Điểm (SAD 6.2)."""
+the document's outline (SAD 6.2): Phần / Chương / Điều / Khoản / Điểm in legal texts, and the
+numbered or markdown headings of any other document."""
 
 from __future__ import annotations
 
 import re
 import unicodedata
 from bisect import bisect_left, bisect_right
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -29,6 +31,26 @@ class Piece:
     section: str = ""
     parent_key: str | None = None
     parent_text: str = ""
+    parent_section: str = ""  # the section the parent covers: ``section`` without the item
+
+
+@dataclass(frozen=True)
+class _Heading:
+    start: int
+    rank: int  # outline level: a smaller rank is an outer level
+    title: str
+    end: int  # end of its line
+    division: bool = False  # a Phần, Chương or Mục: groups the articles below, holds no text itself
+
+
+@dataclass(frozen=True)
+class _Block:
+    """A leaf section of the outline: where its span starts (a folded ancestor heading's line,
+    or its own), its own heading line, and the titles from the outermost heading down."""
+
+    start: int
+    heading: int
+    path: list[str]
 
 
 def split_fixed(text: str, tokenizer: Tokenizer, chunk_size: int, overlap: int) -> list[str]:
@@ -57,8 +79,24 @@ def split_pages_fixed(pages: list[PageText], tokenizer: Tokenizer, chunk_size: i
 # Structure patterns of SAD Table 6.2, matched on a line stripped of markdown and lower-cased.
 # Widened for contracts: "ĐIỀU 5:", "Điều 5 – …", "**Điều 88** . **…**", clauses "5.1.", points "a.".
 _ARTICLE = re.compile(r"(?:điều\s+\d+[a-z]?|phụ lục(?:\s+(?:số\s+)?[\divxlc]+)?)\s*(?:[.:–-](?!\d)|$)")
-_HEADING = re.compile(r"(?:phần|chương|mục)\s+(?:[ivxlc]+|\d+)\b")  # starts a block, never a chunk
+_DIVISION = re.compile(r"(phần|chương|tiểu mục|mục)\s+(?:thứ\s+\w+|[ivxlc]+|\d+)\b")
+_DIVISION_ONLY = re.compile(_DIVISION.pattern + r"[.:]?")  # "CHƯƠNG I", its name on the next line
+# Labelled headings of Vietnamese documents (laws, decrees, regulations, charters, contracts),
+# outermost first. A Phụ lục stands beside the body, not inside its last Chương, and may have
+# parts of its own (a form's "Phần 1. Thông tin chung").
+_LABEL_RANK = {"phụ lục": 0, "phần": 1, "chương": 2, "mục": 3, "tiểu mục": 4, "điều": 5}
+# Numbered headings of any document, matched on the line without markdown, case kept.
+_ROMAN = re.compile(r"([IVXLC]+)\.\s+(\S.*)")
+_LETTER = re.compile(r"([A-Z])\.\s+(\S.*)")
+_DECIMAL = re.compile(r"(\d+(?:\.\d+)+)\.?\s+(\S.*)|(\d+)\.\s+(\S.*)")  # "1.2 …", "1.2. …", "1. …"
+_ROMAN_VALUES = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100}
+HEADING_MAX_CHARS = 90  # a longer line is a sentence, not a title
+DIVISION_NAME_MAX_CHARS = 250  # a Chương's upper-case name may wrap over several lines
+MIN_NUMBERED_HEADINGS = 3  # fewer, and numbered lines are list items
 _CLAUSE = re.compile(r"(\d+(?:\.\d+)*)\.\s")
+# The number a header keeps whole: "Khoản 7, 8", "ĐIỀU 1: ", "2.1 ", "IV ".
+_SECTION_NUMBER = re.compile(r"(?:(?:phần|chương|tiểu mục|mục|điều|khoản|phụ lục)\s+)?"
+                             r"(?:\d+(?:\.\d+)*|[IVXLC]+)\b(?:,\s*\d+(?:\.\d+)*)*[.:]?\s*", re.IGNORECASE)
 _POINT = re.compile(r"[a-zđ][.)]\s")
 _PARAGRAPH = re.compile(r"\n\s*\n")
 _SENTENCE = re.compile(r"(?<=[.;!?])\s+")
@@ -68,33 +106,38 @@ _SPACE = re.compile(r"\s*")
 
 def split_structured(pages: list[PageText], tokenizer: Tokenizer, child_min: int, child_max: int,
                      parent_max: int, fallback_max: int) -> list[Piece]:
-    """R1 parent–child chunks (SAD 6.2).
+    """R1 parent–child chunks (SAD 6.2), for any document with an outline.
 
-    Pages are joined first, so an article may run across pages; each child cites the page it
-    starts on. Each Điều (or Phụ lục) is a parent; each Khoản a child, the lead-in before
-    Khoản 1 joining the first child. Children under ``child_min`` tokens merge with the next
-    one; children over ``child_max`` are split at Điểm, then paragraph, then sentence
-    boundaries (one sentence overlap). An article over ``parent_max`` tokens is cut into
-    consecutive, non-overlapping groups of its children, each group a parent — SAD says a
-    window around the child; fixed groups never repeat text, so parents dedupe cleanly.
-    Text before the first article (parties, preamble) is one more block.
+    Pages are joined first, so a section may run across pages; each child cites the page it
+    starts on. The outline is read from the headings (see ``_Doc.headings``); each leaf
+    section is a parent and each numbered item in it a child (in laws, a Khoản of a Điều),
+    the lead-in before the first item joining the first child. A heading followed directly
+    by a deeper one (a Chương, its name, then Điều 1) opens the deeper one's block.
+    Children under ``child_min`` tokens merge with the next one;
+    children over ``child_max`` are split at Điểm, then paragraph, then sentence boundaries
+    (one sentence overlap). A section over ``parent_max`` tokens is cut into consecutive,
+    non-overlapping groups of its children, each group a parent — SAD says a window around
+    the child; fixed groups never repeat text, so parents dedupe cleanly. Text before the
+    first heading (parties, preamble) is one more block. A chunk's section is its heading
+    path, e.g. "Chương II › Điều 8. … › Khoản 3" or "2. Kết quả › 2.1 Doanh thu › 3".
 
-    Without any article the document is split at markdown headings, paragraphs and
-    sentences into chunks of ``fallback_max`` tokens, without parents (SAD 6.2 fallback;
-    one sentence overlap instead of 50 tokens)."""
+    Without any heading the document is split at paragraphs and sentences into chunks of
+    ``fallback_max`` tokens, without parents (SAD 6.2 fallback; one sentence overlap
+    instead of 50 tokens)."""
     doc = _Doc(pages, tokenizer)
     blocks = doc.blocks()
     if not blocks:
-        log.warning("no Điều found; falling back to paragraph chunks of %d tokens", fallback_max)
+        log.warning("no headings found; falling back to paragraph chunks of %d tokens", fallback_max)
         spans = doc.fit((0, len(doc.text)), fallback_max, [doc.md_headings, doc.paragraphs, doc.sentences])
         return [Piece(doc.slice(s), doc.page_at(s[0])) for s in spans if doc.slice(s)]
 
+    item = "Khoản {}" if doc.has_articles else "{}"  # numbered items of a Điều are its Khoản
     pieces = []
-    bounds = [b[0] for b in blocks] + [len(doc.text)]
+    bounds = [b.start for b in blocks] + [len(doc.text)]
     if bounds[0] > 0:  # preamble
-        pieces += doc.block_pieces((0, bounds[0]), "", child_min, child_max, parent_max)
-    for (start, title), end in zip(blocks, bounds[1:]):
-        pieces += doc.block_pieces((start, end), title, child_min, child_max, parent_max)
+        pieces += doc.block_pieces((0, bounds[0]), _Block(0, 0, []), item, child_min, child_max, parent_max)
+    for block, end in zip(blocks, bounds[1:]):
+        pieces += doc.block_pieces((block.start, end), block, item, child_min, child_max, parent_max)
     return pieces
 
 
@@ -147,27 +190,120 @@ class _Doc:
 
     # --- structure ---
 
-    def blocks(self) -> list[tuple[int, str]]:
-        """(start, title) per article. A Chương / Mục heading opens the next article's block."""
-        blocks, heading_at = [], None
-        for start, clean in self.lines:
-            if start in self.quoted:
+    def line_end(self, start: int) -> int:
+        end = self.text.find("\n", start)
+        return len(self.text) if end == -1 else end
+
+    def blocks(self) -> list[_Block]:
+        """The leaf sections of the outline, in document order. A heading followed by a deeper
+        one opens the deeper one's block when it has no text of its own between them; a Phần,
+        Chương or Mục always does (its name may run over several lines)."""
+        headings = self.headings()
+        blocks, stack, fold_start = [], [], None
+        for i, h in enumerate(headings):
+            while stack and stack[-1].rank >= h.rank:
+                stack.pop()
+            stack.append(h)
+            following = headings[i + 1] if i + 1 < len(headings) else None
+            if following and following.rank > h.rank and (h.division or not self.text[h.end : following.start].strip()):
+                fold_start = h.start if fold_start is None else fold_start
                 continue
-            if _HEADING.match(clean):
-                heading_at = start if heading_at is None else heading_at
-            elif _ARTICLE.match(clean):
-                line_end = self.text.find("\n", start)
-                line = self.text[start : None if line_end == -1 else line_end]
-                blocks.append((start if heading_at is None else heading_at, _title(line)))
-                heading_at = None
+            blocks.append(_Block(h.start if fold_start is None else fold_start, h.start, [s.title for s in stack]))
+            fold_start = None
         return blocks
 
-    def block_pieces(self, span: tuple[int, int], title: str, child_min: int, child_max: int,
+    def headings(self) -> list[_Heading]:
+        """Every heading, in document order; a smaller rank is an outer level.
+
+        Labelled headings (Phần, Chương, Mục, Điều, Phụ lục) always count. A document with
+        Điều numbers its Khoản inside them, so its other numbered lines are items. Otherwise
+        numbered headings ("I.", "A.", "1.", "1.2") count when they read as titles and follow
+        on in sequence; failing that, markdown headings ("#", "##")."""
+        labelled = self._labelled_headings()
+        if self.has_articles:
+            return labelled
+        return sorted(labelled + (self._numbered_headings() or self._markdown_headings()), key=lambda h: h.start)
+
+    @property
+    def has_articles(self) -> bool:
+        return any(c.startswith("điều") and _ARTICLE.match(c) for s, c in self.lines if s not in self.quoted)
+
+    def _labelled_headings(self) -> list[_Heading]:
+        found = []
+        for i, (start, clean) in enumerate(self.lines):
+            if start in self.quoted:
+                continue
+            title = _title(self.text[start : self.line_end(start)])
+            division = _DIVISION.match(title.lower())
+            if _ARTICLE.match(clean):
+                rank = _LABEL_RANK["phụ lục" if clean.startswith("phụ lục") else "điều"]
+            elif division and _names_a_division(title[division.end() :]):
+                rank = _LABEL_RANK[division.group(1)]
+            else:
+                continue
+            if division and _DIVISION_ONLY.fullmatch(title.lower()):  # "CHƯƠNG I", its name on the lines below
+                title = f"{title.rstrip('.:')}. {self._name_below(i)}".rstrip(". ")
+            found.append(_Heading(start, rank, title, self.line_end(start), division=bool(division)))
+        return found
+
+    def _name_below(self, i: int) -> str:
+        """The upper-case lines after line ``i``, up to ``DIVISION_NAME_MAX_CHARS``: a
+        division's name, which may wrap ("THỦ TỤC CHẤP THUẬN CHỦ TRƯƠNG ĐẦU TƯ, / LỰA CHỌN …")."""
+        name = []
+        for start, clean in self.lines[i + 1 :]:
+            if not clean:
+                continue
+            line = _title(self.text[start : self.line_end(start)])
+            if not line.isupper() or _label(line) or len(" ".join([*name, line])) > DIVISION_NAME_MAX_CHARS:
+                break
+            name.append(line)
+        return " ".join(name)
+
+    def _numbered_headings(self) -> list[_Heading]:
+        """Numbered lines that read as titles and continue their sequence: the next number of
+        their kind under the same parent number. A kind needs at least two, all of them
+        ``MIN_NUMBERED_HEADINGS``, or none count. The first kind to appear is the outermost."""
+        found, last, path, kinds = [], {}, {}, {}
+
+        def continues(reading: tuple[str, tuple[int, ...], str]) -> bool:
+            kind, number, name = reading
+            under_parent = len(number) == 1 or path.get(len(number) - 1, number[:-1]) == number[:-1]
+            return _reads_as_title(name) and under_parent and number[-1] == last.get((kind, number[:-1]), 0) + 1
+
+        for start, clean in self.lines:
+            if start in self.quoted or not clean:
+                continue
+            title = _title(self.text[start : self.line_end(start)])
+            reading = next(filter(continues, _numbering(title)), None)
+            if reading is None:
+                continue
+            kind, number, _ = reading
+            depth = len(number)
+            last[(kind, number[:-1])] = number[-1]
+            path = {d: p for d, p in path.items() if d < depth} | {depth: number}
+            base = kinds.setdefault(kind, 10 * (len(kinds) + 1))
+            found.append(_Heading(start, base + depth, title, self.line_end(start)))
+        counts = Counter(h.rank for h in found)
+        found = [h for h in found if counts[h.rank] >= 2]
+        return found if len(found) >= MIN_NUMBERED_HEADINGS else []
+
+    def _markdown_headings(self) -> list[_Heading]:
+        found = []
+        for start, _ in self.lines:
+            line = self.text[start : self.line_end(start)].lstrip()
+            level = len(line) - len(line.lstrip("#"))
+            title = _title(line)
+            if 1 <= level <= 6 and start not in self.quoted and title and _reads_as_title(title):
+                found.append(_Heading(start, 100 + level, title, self.line_end(start)))
+        return found if len(found) >= MIN_NUMBERED_HEADINGS else []
+
+    def block_pieces(self, span: tuple[int, int], block: _Block, item: str, child_min: int, child_max: int,
                      parent_max: int) -> list[Piece]:
         start, end = span
+        title = block.path[-1] if block.path else ""
         clauses = [(s, _CLAUSE.match(c).group(1)) for s, c in self.lines
-                   if start < s < end and s not in self.quoted and _CLAUSE.match(c)]
-        cuts = [s for s, _ in clauses[1:]]  # the lead-in joins Khoản 1
+                   if max(start, block.heading) < s < end and s not in self.quoted and _CLAUSE.match(c)]
+        cuts = [s for s, _ in clauses[1:]]  # the lead-in joins the first item
         segments = _merge_small(list(zip([start, *cuts], [*cuts, end])), self.count, child_min)
         children = [c for seg in segments for c in self.fit(seg, child_max, [self.points, self.paragraphs, self.sentences])
                     if self.slice(c)]
@@ -177,15 +313,16 @@ class _Doc:
         else:
             groups = [(g, (g[0][0], g[-1][1])) for g in _group(children, self.count, parent_max)]
 
+        path = SECTION_SEP.join(block.path)
         pieces = []
         for group, (g_start, g_end) in groups:
             parent = self.slice((g_start, g_end))
-            if g_start != start:  # a later group of a long article: repeat the article title
+            if g_start != start:  # a later group of a long section: repeat the section title
                 parent = f"{title}\n\n{parent}"
             for child in group:
-                number = _clause_of(child, clauses) if title else None  # a preamble has no Khoản
-                section = title if number is None else f"{title}{SECTION_SEP}Khoản {number}"
-                pieces.append(Piece(self.slice(child), self.page_at(child[0]), section, str(g_start), parent))
+                number = _clause_of(child, clauses) if title else None  # a preamble has no items
+                section = path if number is None else f"{path}{SECTION_SEP}{item.format(number)}"
+                pieces.append(Piece(self.slice(child), self.page_at(child[0]), section, str(g_start), parent, path))
         return pieces
 
     # --- splitting ---
@@ -242,31 +379,43 @@ class _Doc:
 def context_header(title: str, number: str, section: str, count_tokens: Callable[[str], int],
                    max_tokens: int) -> str:
     """R2 contextual header, embedded with the chunk (SDD 5.5):
-    "[Luật đầu tư (24/2026/QH16) › Điều 2. Điều khoản thi hành › Khoản 1]". Over ``max_tokens``
-    the longer of the document title and the article name loses its last word, in turn, so both
-    keep their first words; the document number and the Điều / Khoản numbers always stay.
-    Empty when there is nothing to name."""
-    title_words = title.split()
-    article, _, below = section.partition(SECTION_SEP)
-    head, dot, name = article.partition(". ")
-    name_words = name.split()
+    "[Luật đầu tư (24/2026/QH16) › Chương I. Quy định chung › Điều 2. Điều khoản thi hành › Khoản 1]".
+    Over ``max_tokens`` the longest of the document title and the section names loses its last
+    word, in turn, so each keeps its first words; the document number and the heading numbers
+    (Chương I, Điều 2, Khoản 1, 2.1) always stay. Empty when there is nothing to name."""
+    names = [title.split()] + [_split_heading(p)[1].split() for p in section.split(SECTION_SEP) if section]
+    prefixes = [""] + [_split_heading(p)[0] for p in section.split(SECTION_SEP) if section]
+    full = [len(n) for n in names]
+    least = [1] + [0 if p else 1 for p in prefixes[1:]]  # an unnumbered name keeps a word
 
     def render() -> str:
-        doc = " ".join(title_words) + ("…" if len(title_words) < len(title.split()) else "")
-        doc = f"{doc} ({number})" if doc and number else doc or number
-        art = head + (f"{dot}{' '.join(name_words)}" if name_words else "")
-        art += "…" if len(name_words) < len(name.split()) else ""
-        path = SECTION_SEP.join(p for p in (doc, art, below) if p)
+        parts = []
+        for i, (prefix, words) in enumerate(zip(prefixes, names)):
+            part = (prefix + " ".join(words) if words else prefix.rstrip(". :")) + ("…" if len(words) < full[i] else "")
+            if i == 0:
+                part = f"{part} ({number})" if part and number else part or number
+            parts.append(part)
+        path = SECTION_SEP.join(p for p in parts if p)
         return f"[{path}]" if path else ""
 
     header = render()
-    while count_tokens(header) > max_tokens and (len(title_words) > 1 or name_words):
-        if len(title_words) > 1 and len(title_words) >= len(name_words):
-            title_words.pop()
-        else:
-            name_words.pop()
+    while count_tokens(header) > max_tokens:
+        longest = max((i for i in range(len(names)) if len(names[i]) > least[i]), key=lambda i: len(names[i]), default=None)
+        if longest is None:
+            break
+        names[longest].pop()
         header = render()
     return header
+
+
+def _split_heading(part: str) -> tuple[str, str]:
+    """A section part as (prefix kept whole, name that may be shortened): "Điều 2. Hiệu lực"
+    → ("Điều 2. ", "Hiệu lực"); "2.1 Doanh thu" → ("2.1 ", "Doanh thu"); "Khoản 1" → ("Khoản 1", "")."""
+    head, dot, name = part.partition(". ")
+    if dot:
+        return head + dot, name
+    m = _SECTION_NUMBER.match(part)
+    return (part[: m.end()], part[m.end() :]) if m else ("", part)
 
 
 def _clean(line: str) -> str:
@@ -277,6 +426,43 @@ def _clean(line: str) -> str:
 def _title(line: str) -> str:
     """'**Điều 88** . **Hiệu lực thi hành**' → 'Điều 88. Hiệu lực thi hành'."""
     return re.sub(r"\s+([.:])", r"\1", " ".join(re.sub(r"[*_#]", "", line).split()))
+
+
+def _label(title: str) -> bool:
+    clean = title.lower()
+    return bool(_ARTICLE.match(clean) or _DIVISION.match(clean))
+
+
+def _names_a_division(rest: str) -> bool:
+    """What follows "Chương II" on its line: nothing, its upper-case name, or a short title —
+    not a sentence such as "Mục 6 Chương II Nghị định này quy định về mức phạt …"."""
+    rest = rest.strip(" .:–-")
+    return not rest or rest.isupper() or _reads_as_title(rest)
+
+
+def _reads_as_title(name: str) -> bool:
+    """A heading's name: short, capitalised, not ending like a sentence or a lead-in."""
+    return len(name) <= HEADING_MAX_CHARS and name[0].isupper() and not name.endswith((".", ":", ";", ","))
+
+
+def _numbering(title: str) -> list[tuple[str, tuple[int, ...], str]]:
+    """Readings (kind, number, name) of a numbered line: "IV. Kết luận" → ("roman", (4,),
+    "Kết luận"); "2.1 Doanh thu" → ("decimal", (2, 1), "Doanh thu"). "C. …" reads both as
+    roman 100 and as the third letter; the sequence decides."""
+    if m := _DECIMAL.fullmatch(title):
+        digits, name = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), m.group(4))
+        return [("decimal", tuple(int(d) for d in digits.split(".")), name)]
+    readings = []
+    if m := _ROMAN.fullmatch(title):
+        readings.append(("roman", (_roman(m.group(1)),), m.group(2)))
+    if m := _LETTER.fullmatch(title):
+        readings.append(("letter", (ord(m.group(1)) - ord("A") + 1,), m.group(2)))
+    return readings
+
+
+def _roman(numeral: str) -> int:
+    values = [_ROMAN_VALUES[c] for c in numeral]
+    return sum(-v if i + 1 < len(values) and v < values[i + 1] else v for i, v in enumerate(values))
 
 
 def _clause_of(child: tuple[int, int], clauses: list[tuple[int, str]]) -> str | None:

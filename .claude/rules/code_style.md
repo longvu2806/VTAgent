@@ -13,7 +13,7 @@
   plain arguments. The only config-aware spot is `core/agent_factory.py`
   (see `configuration_rules.md`).
 - **Lazy-import heavy or optional dependencies** inside the function that needs
-  them (e.g. `pymupdf4llm`, `docx`, `langchain.chat_models`). Type-only imports go
+  them (e.g. `pdfplumber`, `docx`, `langchain.chat_models`). Type-only imports go
   under `if TYPE_CHECKING:`.
 - Run everything from the repository root with absolute imports
   (`from core...`, `from config import settings`) — no packaging.
