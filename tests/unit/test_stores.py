@@ -130,3 +130,18 @@ def test_a_chunk_is_read_by_id_only_by_its_tenant(client):
     assert shared.for_tenant("a").get(chunk_id).text == TEXTS[3]
     assert shared.for_tenant("b").get(chunk_id) is None
     assert shared.for_tenant("a").get("00000000-0000-0000-0009-000000000000") is None  # no such chunk
+
+
+def test_many_chunks_are_written_in_batches(client, monkeypatch):
+    """Qdrant refuses a request over 32 MB: a long book's chunks in one request were 118 MB."""
+    from core.storage import vector_store
+
+    store, sizes = VectorStore(client, "batches"), []
+    upsert = client.upsert
+    monkeypatch.setattr(client, "upsert", lambda collection, points: (sizes.append(len(points)), upsert(collection, points)))
+    texts = [f"Điều {i}. Nội dung {i}." for i in range(2 * vector_store.UPSERT_BATCH + 5)]
+    store.upsert([Chunk(f"00000000-0000-0000-0000-{i:012d}", "v", "s.pdf", 1, i, t) for i, t in enumerate(texts)],
+                 EMBEDDER.embed_documents(texts))
+
+    assert sizes == [vector_store.UPSERT_BATCH, vector_store.UPSERT_BATCH, 5]
+    assert client.count("batches").count == len(texts)

@@ -12,6 +12,7 @@ from core.models import PageText
 
 _DIGITS = re.compile(r"\d+")
 _EDGE_NUMBERS = re.compile(r"^[#\s]+|[#\s]+$")  # a page number before or after a running header
+PAGES_PER_TASK = 50  # pages one process reads in a go: big enough to pay for opening the file
 RUNNING_LINE_EDGE = 3  # lines at a page's top and bottom that may be a running header or footer
 # (3: a digital-signature stamp on page 1 pushes the header down to the third line)
 RUNNING_LINE_MIN_PAGES = 3
@@ -35,11 +36,12 @@ class UnsupportedDocumentError(ValueError):
     """The file cannot be ingested: unsupported format, or no extractable text."""
 
 
-def parse(path: Path) -> list[PageText]:
-    """Non-empty pages of ``path``: text, one paragraph per line, with markdown tables and headings."""
+def parse(path: Path, workers: int = 1) -> list[PageText]:
+    """Non-empty pages of ``path``: text, one paragraph per line, with markdown tables and headings. ``workers``:
+    processes reading the pages of a long PDF at once (1: this process only; never more inside a worker process)."""
     suffix = path.suffix.lower()
     if suffix == ".pdf":
-        pages = _parse_pdf(path)
+        pages = _parse_pdf(path, workers)
     elif suffix == ".docx":
         pages = _parse_docx(path)
     else:
@@ -52,22 +54,41 @@ def parse(path: Path) -> list[PageText]:
     return pages
 
 
-def _parse_pdf(path: Path) -> list[PageText]:
+def _parse_pdf(path: Path, workers: int = 1) -> list[PageText]:
     """Two passes: each page's tables and visual lines, then, with the running headers and
-    footers known from all pages, the lines rebuilt into paragraphs."""
+    footers known from all pages, the lines rebuilt into paragraphs. The first pass, nearly all
+    the time, reads each page on its own, so ranges of pages go to ``workers`` processes."""
     import pdfplumber
 
-    pages = []
     with pdfplumber.open(path) as pdf:
-        for page in pdf.pages:
-            pages.append(_pdf_page_content(page))
-            page.close()  # pdfplumber caches every page's objects; a long PDF would fill memory
+        n_pages = len(pdf.pages)
+    ranges = [(start, min(start + PAGES_PER_TASK, n_pages)) for start in range(0, n_pages, PAGES_PER_TASK)]
+    if workers > 1 and len(ranges) > 1:
+        from concurrent.futures import ProcessPoolExecutor
+
+        with ProcessPoolExecutor(min(workers, len(ranges))) as pool:
+            parts = list(pool.map(_pdf_pages_content, [path] * len(ranges), ranges))
+    else:
+        parts = [_pdf_pages_content(path, r) for r in ranges]
+    pages = [page for part in parts for page in part]
     running = _running_lines([[line["text"] for line in lines] for _, lines in pages])
     texts = []
     for (tables, lines), drop in zip(pages, running):
         blocks = tables + _paragraphs([line for i, line in enumerate(lines) if i not in drop])
         texts.append("\n\n".join(text for _, text in sorted(blocks, key=lambda b: b[0]) if text.strip()))
     return [PageText(page=n, text=t) for n, t in enumerate(texts, start=1)]
+
+
+def _pdf_pages_content(path: Path, pages: tuple[int, int]) -> list[tuple[list[tuple[float, str]], list[dict]]]:
+    """The first pass over pages ``start``..``end`` (0-based, end excluded); runs in a worker process."""
+    import pdfplumber
+
+    found = []
+    with pdfplumber.open(path) as pdf:
+        for page in pdf.pages[pages[0]:pages[1]]:
+            found.append(_pdf_page_content(page))
+            page.close()  # pdfplumber caches every page's objects; a long PDF would fill memory
+    return found
 
 
 def _pdf_page_content(page) -> tuple[list[tuple[float, str]], list[dict]]:

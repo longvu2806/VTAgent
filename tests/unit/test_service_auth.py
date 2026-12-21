@@ -151,3 +151,19 @@ def test_only_an_admin_renames_the_organisation(auth, db):
         from services.tenancy.store import TenantStore
 
         assert TenantStore(conn).get("vinh-tam").name == "Vĩnh Tâm Group"
+
+
+def test_signing_in_opens_the_organisation_used_last(auth):
+    boss = _admin(auth, "boss@hoaminh.vn")
+    auth.add_member(boss, "admin@vinhtam.vn", "member")  # now in Hòa Minh and Vĩnh Tâm
+    sign_in = lambda tenant=None: auth.sign_in_password("admin@vinhtam.vn", PASSWORD, tenant)  # noqa: E731
+
+    token, _ = sign_in("hoa-minh")
+    auth.switch_tenant(token, "vinh-tam")
+    auth.sign_out(token)
+    assert sign_in()[1].tenant_id == "vinh-tam"
+    auth.sign_out(sign_in("hoa-minh")[0])
+    assert sign_in()[1].tenant_id == "hoa-minh"
+
+    auth.remove_member(boss, "admin@vinhtam.vn")  # gone from the one used last
+    assert sign_in()[1].tenant_id == "vinh-tam"

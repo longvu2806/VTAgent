@@ -371,3 +371,26 @@ def test_unused_conversations_go_to_the_trash_and_leave_it_after_thirty_days(app
     assert svc.chat.tidy() == (1, 1)
     assert {c["id"] for c in a.get("/api/v1/conversations").json()["items"]} == {pinned, recent}
     assert [t["id"] for t in a.get("/api/v1/trash/conversations").json()] == [idle]
+
+
+def test_one_account_has_a_history_of_its_own_in_each_organisation(app):
+    """The same person in two organisations: each shows only what was asked there, the trash included."""
+    boss = _client(app, "boss@hoaminh.vn")
+    assert boss.post("/api/v1/admin/members", json={"email": "admin@vinhtam.vn", "role": "member"}).status_code == 204
+    me = _client(app)
+    me.post("/api/v1/auth/tenant", json={"tenant_id": "vinh-tam"})
+    at_vinh_tam = me.post("/api/v1/conversations", json={"title": "Ở Vĩnh Tâm"}).json()["id"]
+    trashed_at_vinh_tam = me.post("/api/v1/conversations", json={"title": "Đã xóa ở Vĩnh Tâm"}).json()["id"]
+    me.delete(f"/api/v1/conversations/{trashed_at_vinh_tam}")
+
+    assert me.post("/api/v1/auth/tenant", json={"tenant_id": "hoa-minh"}).json()["tenant_id"] == "hoa-minh"
+    assert me.get("/api/v1/conversations").json()["total"] == 0
+    assert me.get("/api/v1/trash/conversations").json() == []
+    assert me.get(f"/api/v1/conversations/{at_vinh_tam}").status_code == 404
+    assert me.patch(f"/api/v1/conversations/{at_vinh_tam}", json={"pinned": True}).status_code == 404
+    at_hoa_minh = me.post("/api/v1/conversations", json={"title": "Ở Hòa Minh"}).json()["id"]
+    assert [c["id"] for c in me.get("/api/v1/conversations").json()["items"]] == [at_hoa_minh]
+
+    me.post("/api/v1/auth/tenant", json={"tenant_id": "vinh-tam"})
+    assert [c["id"] for c in me.get("/api/v1/conversations").json()["items"]] == [at_vinh_tam]
+    assert [c["id"] for c in me.get("/api/v1/trash/conversations").json()] == [trashed_at_vinh_tam]

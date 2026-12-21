@@ -1,10 +1,11 @@
-"""The ingest worker: takes queued versions one at a time, indexes them, and makes them the version searched.
+"""The ingest worker: takes queued versions, a few at once, indexes them, and makes them the version searched.
 
 The file is indexed outside any transaction (it can take minutes); the catalogue is updated after. A version
 replaced by a new one has its chunks removed from Qdrant, so search only ever sees current versions."""
 
 from __future__ import annotations
 
+import threading
 import time
 from typing import TYPE_CHECKING
 
@@ -26,13 +27,21 @@ class IngestWorker:
         self.ingestor = ingestor  # writes the chunks; its tenant comes with each file
         self.vectors = vectors
 
-    def run_forever(self, poll_s: float) -> None:
+    def run_forever(self, poll_s: float, threads: int = 1) -> None:
+        """``threads`` files at once, so a long file does not hold up everyone else's. One process only: at its start
+        it takes back the jobs a stopped worker left running, which another live process could still be running."""
         with self.db.transaction() as conn:
             for job in JobStore(conn).requeue_abandoned():
                 log.warning("job %s was left running; now %s", job.id, job.status)
-        while True:
-            if not self.run_once():
-                time.sleep(poll_s)
+
+        def loop() -> None:
+            while True:
+                if not self.run_once():
+                    time.sleep(poll_s)
+
+        for _ in range(threads - 1):
+            threading.Thread(target=loop, daemon=True).start()
+        loop()
 
     def run_once(self) -> bool:
         """Runs the next queued job. False when there was none."""

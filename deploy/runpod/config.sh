@@ -48,6 +48,10 @@ export VTAGENT_CONTEXT_BUDGET_TOKENS=5000
 export VTAGENT_CRITIC=true
 export VTAGENT_ANALYST=true
 export VTAGENT_MAX_QUESTIONS_RUNNING="$QUESTIONS"
+# Indexing: pods have many cores. A long PDF is read by PARSE_WORKERS processes, and the worker takes WORKER_THREADS
+# files at once, so one long file does not hold up the others.
+export VTAGENT_PARSE_WORKERS="${PARSE_WORKERS:-16}"
+export VTAGENT_WORKER_THREADS="${WORKER_THREADS:-4}"
 
 # models_up: true when both vLLM servers and Qdrant answer
 models_up() {

@@ -13,6 +13,7 @@ if TYPE_CHECKING:
 DENSE = "dense"  # vector names, shared by every configuration
 SPARSE = "sparse"
 SCROLL_PAGE = 256  # points per request when reading chunks without a search
+UPSERT_BATCH = 128  # points per write: a point with its parent's text weighs ~40 kB, and Qdrant takes 32 MB a request
 
 
 class CollectionMismatchError(ValueError):
@@ -64,7 +65,8 @@ class VectorStore:
             if sparse is not None:
                 named[SPARSE] = models.SparseVector(indices=sparse[i].indices, values=sparse[i].values)
             points.append(models.PointStruct(id=chunk.chunk_id, vector=named, payload=payload))
-        self.client.upsert(self.collection, points)
+        for start in range(0, len(points), UPSERT_BATCH):  # a 2000-page book is thousands of points
+            self.client.upsert(self.collection, points[start:start + UPSERT_BATCH])
 
     def search(self, vector: list[float], limit: int, sparse: SparseVector | None = None,
                candidates: int | None = None, document_ids: list[str] | None = None) -> list[RetrievedChunk]:

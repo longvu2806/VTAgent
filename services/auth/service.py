@@ -91,6 +91,7 @@ class AuthService:
             if tenant_id not in {t.id for t, _ in TenantStore(conn).tenants_of(current.user_id)}:
                 raise AuthError("not a member of that organisation")
             sessions.switch_tenant(token_hash(token), tenant_id)
+            _remember(conn, current.user_id, tenant_id)
             return sessions.identity(token_hash(token))
 
     def sign_out(self, token: str) -> None:
@@ -133,14 +134,18 @@ class AuthService:
             users.set_password(user.id, hash_password(new))
 
     def _open(self, conn, user_id, tenant_id: str | None) -> tuple[str, Identity]:
-        """A new session in ``tenant_id``, or in the user's first tenant."""
+        """A new session in ``tenant_id``, or else in the tenant the user worked in last, or else their first."""
         tenants = [t.id for t, _ in TenantStore(conn).tenants_of(user_id)]
         if not tenants or (tenant_id is not None and tenant_id not in tenants):
             raise AuthError("this account does not belong to any organisation here")
+        if tenant_id is None:
+            last = conn.execute("SELECT last_tenant_id FROM users WHERE id = %s", (user_id,)).fetchone()["last_tenant_id"]
+            tenant_id = last if last in tenants else tenants[0]
+        _remember(conn, user_id, tenant_id)
         token = secrets.token_urlsafe(32)
         sessions = SessionStore(conn)
         sessions.delete_expired()
-        sessions.create(token_hash(token), user_id, tenant_id or tenants[0], datetime.now(timezone.utc) + self.session_ttl)
+        sessions.create(token_hash(token), user_id, tenant_id, datetime.now(timezone.utc) + self.session_ttl)
         return token, sessions.identity(token_hash(token))
 
     @staticmethod
@@ -155,3 +160,8 @@ class AuthService:
     def _require_admin(identity: Identity) -> None:
         if not identity.admin:
             raise AuthError("only an administrator can do this")
+
+
+def _remember(conn, user_id, tenant_id: str) -> None:
+    """The tenant the next sign-in opens."""
+    conn.execute("UPDATE users SET last_tenant_id = %s WHERE id = %s", (tenant_id, user_id))

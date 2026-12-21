@@ -179,3 +179,16 @@ def test_unsupported_format_is_rejected(tmp_path):
 
     with pytest.raises(UnsupportedDocumentError, match="unsupported format"):
         parse(path)
+
+
+def test_a_long_pdf_read_by_several_processes_is_read_as_by_one(tmp_path, monkeypatch):
+    from core.ingestion import parsing
+
+    words = ["giao hàng", "bảo hành", "thanh toán", "nghiệm thu", "bồi thường", "bảo mật", "chấm dứt"]
+    pages = [[(72, "CÔNG BÁO"), *[(200 + 30 * i, f"Khoản về {w} số {i} của trang {w}.") for i in range(6)], (760, "Trang")]
+             for w in words]  # a running header and footer, then a body of its own on each page
+    path = _pdf(tmp_path / "long.pdf", pages)
+    monkeypatch.setattr(parsing, "PAGES_PER_TASK", 2)  # 7 pages: 4 ranges
+
+    one = parse(path, workers=1)
+    assert len(one) == 7 and "CÔNG BÁO" not in one[0].text and parse(path, workers=3) == one

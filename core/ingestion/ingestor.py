@@ -45,7 +45,7 @@ class Ingestor:
         self.registry = registry
         self.sparse_encoder = sparse_encoder  # hybrid search: BM25 or bge-m3 term weights
         self.context_header = context_header  # contextual headers: (title, number, section) -> header; None: no header
-        self.parse_workers = parse_workers  # processes parsing files ahead of embedding (ingest_many)
+        self.parse_workers = parse_workers  # processes parsing files ahead (ingest_many), or one long PDF (index_file)
         self.embed_batch_size = embed_batch_size  # chunks per embedding request
         files_dir.mkdir(parents=True, exist_ok=True)
 
@@ -83,7 +83,7 @@ class Ingestor:
     def index_file(self, path: Path, version_id: str, document_id: str, tenant_id: str, source: str) -> int:
         """Indexes one file as a version of a document the caller keeps track of: no copy in the file store
         and no registry entry, both of which the caller owns. Returns the number of chunks."""
-        return self._store(self._chunk(version_id, source, parse(path), document_id, tenant_id))
+        return self._store(self._chunk(version_id, source, parse(path, self.parse_workers), document_id, tenant_id))
 
     def _index(self, path: Path, version_id: str, pages: list[PageText]) -> DocumentRecord:
         chunks = self._chunk(version_id, path.name, pages)

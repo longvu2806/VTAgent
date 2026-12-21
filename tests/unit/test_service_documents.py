@@ -197,3 +197,13 @@ def test_a_full_server_refuses_every_organisation(world):
     documents.upload(world.a, "hd1.docx", first)
     with pytest.raises(DocumentError, match="Máy chủ đã hết dung lượng"):
         documents.upload(world.b, "khac.docx", _docx("Điều 2. Phạt 5%."))
+
+
+def test_a_free_worker_takes_the_tenant_with_the_fewest_files_running(world):
+    first, _ = world.documents.upload(world.a, "a1.docx", _docx("Một."))
+    second, _ = world.documents.upload(world.a, "a2.docx", _docx("Hai."))
+    other, _ = world.documents.upload(world.b, "b1.docx", _docx("Ba."))
+    with world.db.transaction() as conn:
+        claimed = [JobStore(conn).claim().version_id for _ in range(3)]
+
+    assert claimed == [first.id, other.id, second.id]  # b's later file before a's second

@@ -117,6 +117,7 @@ class Settings(BaseSettings):
     conversation_trash_after_days: int = 30
     conversation_purge_after_days: int = 30
     worker_poll_s: float = 2.0  # how often an idle worker looks for a queued file
+    worker_threads: int = 3  # files indexed at once by the one worker process
     # Sign-in with Google (OpenID Connect). Unset: only accounts with a password. The client is created in
     # Google Cloud Console with the redirect URI {public_base_url}/api/v1/auth/google/callback.
     google_client_id: str | None = None
@@ -127,7 +128,7 @@ JUDGE_SETTINGS = {"judge_base_url", "judge_api_key"}  # do not affect generated 
 SERVICE_SETTINGS = {"database_url", "blob_root", "public_base_url", "session_ttl_hours", "allow_signup", "max_upload_mb",
                     "max_storage_mb_per_organisation", "max_storage_mb_total", "signin_max_failures", "signin_max_failures_per_address", "signin_lock_minutes",
                     "max_questions_per_user", "max_questions_running", "conversation_trash_after_days",
-                    "conversation_purge_after_days", "worker_poll_s", "google_client_id",
+                    "conversation_purge_after_days", "worker_poll_s", "worker_threads", "google_client_id",
                     "google_client_secret"}  # nor do these
 
 settings = Settings()

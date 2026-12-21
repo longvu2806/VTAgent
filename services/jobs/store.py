@@ -39,10 +39,13 @@ class JobStore:
         return Job(**row)
 
     def claim(self) -> Job | None:
-        """The oldest queued job, now running. SKIP LOCKED: a job another worker is claiming is passed over."""
+        """The next queued job, now running: of the tenant with the fewest jobs running, then the oldest, so one
+        tenant's many or long files do not hold up the others. SKIP LOCKED: a job another thread is claiming is
+        passed over."""
         row = self.conn.execute(
             f"UPDATE ingest_jobs SET status = 'running', attempts = attempts + 1, started_at = now()"
-            f" WHERE id = (SELECT id FROM ingest_jobs WHERE status = 'queued' ORDER BY created_at"
+            f" WHERE id = (SELECT id FROM ingest_jobs q WHERE status = 'queued' ORDER BY"
+            f" (SELECT count(*) FROM ingest_jobs r WHERE r.tenant_id = q.tenant_id AND r.status = 'running'), created_at"
             f" FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING {JOB}").fetchone()
         return Job(**row) if row else None
 
@@ -52,7 +55,7 @@ class JobStore:
 
     def requeue_abandoned(self) -> list[Job]:
         """Jobs left running by a worker that stopped: queued again, or failed after MAX_ATTEMPTS. Called when
-        the only worker starts, so nothing else is running them."""
+        the worker process starts: there is only one, so nothing else is running them."""
         rows = self.conn.execute(
             f"UPDATE ingest_jobs SET status = CASE WHEN attempts < %s THEN 'queued' ELSE 'failed' END,"
             f" error = CASE WHEN attempts < %s THEN NULL ELSE 'the worker stopped while indexing this file' END,"
