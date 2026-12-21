@@ -85,3 +85,39 @@ def test_a_document_is_read_in_order_and_the_first_chunks_name_the_documents(cli
 
     assert [c.index for c in store.document_chunks("v1")] == [0, 1, 2]
     assert [(c.document_id, c.index) for c in store.first_chunks()] == [("v1", 0), ("v2", 0)]
+
+
+def _two_tenants(client):
+    """The same law indexed by tenant a and by tenant b, as different versions."""
+    store = VectorStore(client, "shared", sparse_idf=True)
+    for n, tenant in enumerate(("a", "b")):
+        chunks = [Chunk(f"00000000-0000-0000-000{n}-{i:012d}", f"v{tenant}", "law.pdf", 1, i, t, document_id=f"d{tenant}",
+                        tenant_id=tenant) for i, t in enumerate(TEXTS)]
+        store.upsert(chunks, EMBEDDER.embed_documents(TEXTS), BM25.documents(TEXTS))
+    return store
+
+
+@pytest.mark.parametrize("sparse", [True, False])
+def test_a_tenant_finds_only_its_own_chunks(client, sparse):
+    store = _two_tenants(client).for_tenant("a")
+    question = "số tiền 160.000.000"
+
+    hits = store.search(EMBEDDER.embed_query(question), 40, sparse=BM25.query(question) if sparse else None, candidates=40)
+
+    assert hits and {h.chunk.tenant_id for h in hits} == {"a"}
+
+
+def test_a_tenant_reads_and_lists_only_its_own_documents(client):
+    store = _two_tenants(client).for_tenant("b")
+
+    assert store.document_chunks("da") == []  # another tenant's document cannot be named into view
+    assert {c.tenant_id for c in store.first_chunks()} == {"b"}
+
+
+def test_deleting_a_version_leaves_other_tenants_alone(client):
+    shared = _two_tenants(client)
+    shared.for_tenant("a").delete_version("va")
+    shared.for_tenant("a").delete_version("vb")  # b's version, named by a: nothing happens
+
+    assert shared.for_tenant("a").first_chunks() == []
+    assert len(shared.for_tenant("b").document_chunks("db")) == len(TEXTS)

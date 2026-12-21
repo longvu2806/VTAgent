@@ -28,7 +28,7 @@ server (RunPod RTX A5000, standing in for a company's own server) through vLLM; 
 ## Stack
 
 Ollama native (`qwen3.5:9b` answers, `qwen3.5:4b` routing/verification, `bge-m3`
-embeddings), Qdrant, SQLite, LangGraph (agents under `core/agent/<name>/`: `graph.py`, `state.py`,
+embeddings), Qdrant, SQLite (CLI and evals), PostgreSQL (service), FastAPI, LangGraph (agents under `core/agent/<name>/`: `graph.py`, `state.py`,
 `steps.py`, `prompts.py`; `core/agent_factory.py` wires them from settings).
 Qdrant runs embedded under `data/qdrant` until Docker is installed; set
 `VTAGENT_QDRANT_URL` to switch to a server.
@@ -47,9 +47,14 @@ Qdrant runs embedded under `data/qdrant` until Docker is installed; set
 ## Commands
 
 ```bash
-python -m pytest                               # offline unit tests
-python main.py ingest doc1.pdf doc2.docx       # index documents
+python -m pytest                               # offline unit tests (service tests need TEST_DATABASE_URL)
+python main.py ingest doc1.pdf doc2.docx       # index documents (single user, no database)
 python main.py ask "Mức phạt chậm giao hàng?"  # ask a question
+
+# Service (tenants, sign-in, versions): needs VTAGENT_DATABASE_URL and a Qdrant server
+python main_api.py create-tenant <id> "<name>" <admin email> [--google]
+python main_api.py serve --port 8080           # HTTP API under /api/v1
+python main_worker.py                          # indexes uploaded files
 bash deploy/runpod/bench.sh                     # on the GPU pod: benchmark through vLLM
 
 # Eval, two phases (tests/eval/, metrics specified in tests/eval/METRICS.md):

@@ -18,7 +18,7 @@ from pathlib import Path
 
 from rich.progress import Progress
 
-from config import JUDGE_SETTINGS, settings
+from config import JUDGE_SETTINGS, SERVICE_SETTINGS, settings
 from core.agent_factory import build_ingestor, build_query_graph, build_registry
 from core.models import Answer, RetrievedChunk
 from observability import console, log, setup_logging
@@ -41,7 +41,7 @@ def main() -> None:
     _ingest(dataset)
     corpus = sorted(r.source for r in build_registry().documents())
     run_dir = settings.data_dir / "eval_runs" / (args.name or f"{settings.collection}__{args.dataset.stem}")
-    meta = prepare_run_dir(run_dir, args.dataset, settings.model_dump(mode="json", exclude=JUDGE_SETTINGS), corpus)
+    meta = prepare_run_dir(run_dir, args.dataset, settings.model_dump(mode="json", exclude=JUDGE_SETTINGS | SERVICE_SETTINGS), corpus)
     records, results = run_dir / meta["records"], run_dir / meta["results"]
     log.info("records → %s", records)
     log.info("results → %s", results)

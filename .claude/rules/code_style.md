@@ -6,12 +6,18 @@
   "not found" answer).
 - All terminal output via `rich.Console` — never `print()`. Use the shared
   `console` from `observability.py`.
-- **Layering — dependencies point inward:** `core/` ← entry points (`main.py`,
-  `tests/eval/*`). `core/` never imports an entry point. `config.py` and
+- **Layering — dependencies point inward:** `core/` ← `services/` ← `api/` ← entry points
+  (`main.py`, `main_api.py`, `main_worker.py`, `tests/eval/*`). `core/` never imports
+  `services/`, `api/` or an entry point; `services/` never imports `api/`. `config.py` and
   `observability.py` are cross-cutting.
-- **`core/` building blocks are config-free:** they take a `*Config` dataclass or
-  plain arguments. The only config-aware spot is `core/agent_factory.py`
-  (see `configuration_rules.md`).
+- **`core/` and `services/` building blocks are config-free:** they take a `*Config`
+  dataclass or plain arguments. The config-aware spots are `core/agent_factory.py` and
+  `service_factory.py` (see `configuration_rules.md`).
+- **Agents** live in `core/agent/<name>/`: `graph.py` (a LangGraph `StateGraph`, nodes are
+  methods), `state.py` (TypedDict, types imported at run time), `steps.py` (what nodes
+  compute, no model calls), `prompts.py`. Node names differ from state keys.
+- **Tenants:** every `services/` query of a tenant's data filters by `tenant_id`, and every
+  search goes through `VectorStore.for_tenant`. Test each new route for a second tenant.
 - **Lazy-import heavy or optional dependencies** inside the function that needs
   them (e.g. `pdfplumber`, `docx`, `langchain.chat_models`). Type-only imports go
   under `if TYPE_CHECKING:`.

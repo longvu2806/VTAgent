@@ -5,9 +5,10 @@
 - Override with environment variables prefixed `VTAGENT_` or a `.env` file at the
   repo root. `.env` is git-ignored; `.env.example` lists every setting and is
   updated in the same change that adds or removes one.
-- Only `core/agent_factory.py` and entry points read `settings`. The factory turns
-  settings into the plain arguments / `*Config` dataclasses that `core/` building
-  blocks take. `core/` modules never import `config`.
+- Only `core/agent_factory.py`, `service_factory.py` and entry points read `settings`.
+  The factories turn settings into the plain arguments / `*Config` dataclasses that
+  `core/` and `services/` building blocks take. `core/` and `services/` modules never
+  import `config`.
 - No magic numbers in `core/`: tunable values (chunk size, top-k, model names,
   thresholds) are `Settings` defaults passed down explicitly. Values fixed by the
   SAD may be hard-coded in the factory with a comment citing the SAD section.
@@ -25,3 +26,6 @@
 - The judge connection (`judge_base_url`, `judge_api_key` as `SecretStr`) is in
   `Settings` so the key can sit in `.env`. It is listed in `config.JUDGE_SETTINGS` and
   excluded from a run's `meta.json`: the judge does not change generated answers.
+- Service settings (`config.SERVICE_SETTINGS`: database, blob store, sessions, Google
+  sign-in) do not change answers and are excluded from a run's `meta.json`, like the
+  judge's. The database URL and the Google client secret are `SecretStr`.

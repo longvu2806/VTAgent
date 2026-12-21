@@ -151,7 +151,13 @@ tối đa 8% [S1].
 python -m pytest
 ```
 
-The unit tests run offline with fake models; Ollama is not needed.
+The unit tests run offline with fake models; Ollama is not needed. The tests of the service
+(`tests/unit/test_service_*.py`, `test_api.py`) also need a local PostgreSQL where they may create
+and drop databases; without `TEST_DATABASE_URL` they are skipped:
+
+```bash
+TEST_DATABASE_URL=postgresql://user@127.0.0.1:5432/postgres python -m pytest
+```
 
 ### 4. Evaluate
 
@@ -221,7 +227,34 @@ The metrics, how each is computed and which are primary are specified in
   the run directory (`judge_cache.jsonl`), so rescoring is free. The eval dataset is
   public law text; the judge is used only for evaluation, never in the running system.
 
-### 5. Benchmark on a GPU server (RunPod)
+### 5. Run the service (organisations, sign-in, document versions)
+
+The CLI above is for one user. The service serves several organisations (tenants) from one
+machine: each signs in, uploads files and asks questions about its own documents only.
+
+- **Three stores:** original files on disk (`VTAGENT_BLOB_ROOT`, `{tenant}/source/{sha256}.pdf`),
+  chunks in Qdrant (each tagged with its tenant; every search is filtered by it), and PostgreSQL
+  for tenants, users, sessions, documents and their versions, the ingest queue and the
+  conversations (`services/migrations/`).
+- **Sign-in:** email and password (argon2id), or Google when `VTAGENT_GOOGLE_CLIENT_ID` and
+  `VTAGENT_GOOGLE_CLIENT_SECRET` are set. Nobody signs up: an administrator adds people by email.
+  Sessions are HttpOnly cookies, or `Authorization: Bearer <token>` for scripts.
+- **Versions:** uploading a file to an existing document adds a version; once indexed it replaces
+  the old one in search, while the old file and its record stay.
+
+```bash
+# .env: VTAGENT_DATABASE_URL, VTAGENT_QDRANT_URL (a Qdrant server: the API and the worker share it)
+python main_api.py create-tenant vinh-tam "Vĩnh Tâm" admin@vinhtam.vn   # asks for the admin's password
+python main_api.py serve --port 8080
+python main_worker.py
+```
+
+API (all under `/api/v1`): `auth/login`, `auth/logout`, `auth/me`, `auth/tenant`, `auth/password`,
+`auth/google/start`, `admin/members`, `documents` (upload with `file`, and `document_id` for a
+new version), `documents/{id}`, `versions/{id}/file`, `jobs`, `ask`, `conversations`. The schema
+is at `/openapi.json`.
+
+### 6. Benchmark on a GPU server (RunPod)
 
 Benchmarks run on a rented GPU (RunPod RTX A5000, 24 GB), standing in for a company's own
 server; development stays on the laptop. The models are served by vLLM (`VTAGENT_MODEL_SERVER=openai`)
