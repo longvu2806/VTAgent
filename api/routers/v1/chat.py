@@ -16,6 +16,7 @@ from api.schemas import (AnswerOut, CitationOut, ConversationDetail, Conversatio
 from core.models import Answer
 from observability import log
 from services.auth.store import Identity
+from services.chat.limits import Busy
 from services.chat.service import ChatError
 from services.container import Services
 
@@ -35,6 +36,8 @@ def ask(body: Question, who: Identity = Depends(identity), svc: Services = Depen
     """Answers from the documents of the asker's organisation only, in one reply. Can take minutes."""
     try:
         conversation_id, turn_id, answer, _ = svc.chat.ask(who, body.question, body.conversation_id)
+    except Busy as e:
+        raise HTTPException(429, str(e)) from e
     except ChatError as e:
         raise HTTPException(400, str(e)) from e
     return AnswerOut(conversation_id=conversation_id, turn_id=turn_id, answer=answer.text, citations=_citations(answer),

@@ -11,6 +11,8 @@ from config import settings as default_settings
 from core.agent_factory import build_agent, build_ingestor, vector_store
 from services.auth.google import GoogleOAuth
 from services.auth.service import AuthService
+from services.auth.throttle import SignInThrottle
+from services.chat.limits import QuestionLimits
 from services.chat.service import ChatService
 from services.container import Services
 from services.db import Database
@@ -38,9 +40,13 @@ def build_services(s: Settings = default_settings) -> Services:
     return Services(
         db=db,
         auth=AuthService(db, timedelta(hours=s.session_ttl_hours), s.allow_signup),
-        documents=DocumentService(db, LocalBlobStore(s.blob_root), vectors, s.max_upload_mb * 2**20),
-        chat=ChatService(db, partial(build_agent, s), vectors),
+        documents=DocumentService(db, LocalBlobStore(s.blob_root), vectors, s.max_upload_mb * 2**20,
+                                  s.max_storage_mb_per_organisation * 2**20, s.max_storage_mb_total * 2**20),
+        chat=ChatService(db, partial(build_agent, s), vectors,
+                         QuestionLimits(s.max_questions_per_user, s.max_questions_running)),
         google=google,
+        signin=SignInThrottle(s.signin_lock_minutes * 60),
+        signin_limits=(s.signin_max_failures, s.signin_max_failures_per_address),
         secure_cookies=s.public_base_url.startswith("https://"),
     )
 

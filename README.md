@@ -440,8 +440,26 @@ What `serve.sh` does:
 Running it again restarts the API and the worker on the current code. `serve.sh stop` stops them. Logs are in
 `/workspace/logs/`.
 
-The address is public. People get in only with an account, and signing up stays closed unless `ALLOW_SIGNUP=true`.
-Upload only documents that may leave the company.
+The address is public, and anyone can sign up and use it; `ALLOW_SIGNUP=false` closes signing up. Upload only
+documents that may leave the company.
+
+### Abuse limits
+
+These apply wherever the service runs. Each is a setting in `.env.example`:
+
+| Against | What the service does | Default |
+|---|---|---|
+| Guessing passwords | Wrong passwords for one email lock it for a while; more of them from one client address lock that address. A locked sign-in gets HTTP 429 with `Retry-After` | 5 per email, 20 per address, 7 minutes |
+| Too many questions at once | Each person may have a few questions running at once, and the server a fixed number in all. Beyond that a question is refused at once with "Hệ thống đang quá tải…" (429), instead of waiting. On one 48 GB GPU with the 27B, a question was as fast with 8 running as with 4, and about 3× slower with 16 | 2 per person, 8 in all (RunPod: 8 on 48 GB, 4 on 24 GB) |
+| Filling the disk | Each organisation's original files (every kept version) have a ceiling, and so does the whole server, as anyone can sign up. Deleting documents frees room. The index takes about as much again | 500 MB per organisation, 10 GB in all |
+| Harmful files | An upload must be under the size limit and really be what its name says: a PDF header, or a Word zip whose contents unpack to at most ten times the limit | 50 MB |
+| Scripts and framing in the browser | Every response carries a Content-Security-Policy (everything from this origin, nothing may frame the app), `nosniff`, `X-Frame-Options: DENY` and a same-origin referrer | always on |
+| A flaw in a file parser | On RunPod, the API and the worker run as the unprivileged user `vtagent`. PostgreSQL, Qdrant and vLLM listen on 127.0.0.1 only | always on |
+
+The counts live in the API's memory, so a restart clears them. Behind a reverse proxy, pass
+`--forwarded-allow-ips <proxy address>` to `main_api.py serve`, so the API sees each client's address and not
+the proxy's. A flood of traffic (DDoS) has to be stopped in front of the server, by a firewall, a CDN, or access
+through a VPN only. Nothing inside the application can absorb it.
 
 ---
 

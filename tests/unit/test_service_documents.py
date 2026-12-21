@@ -1,6 +1,7 @@
 """Uploading, indexing by the worker, versions and deleting, kept apart by tenant (PostgreSQL, in-memory Qdrant)."""
 
 import io
+import zipfile
 from datetime import timedelta
 from functools import partial
 
@@ -44,7 +45,8 @@ class World:
         self.member = self.auth.sign_in_password("nv@vinhtam.vn", "mat-khau-nhan-vien")[1]
         self.vectors = VectorStore(QdrantClient(":memory:"), "service")
         self.blobs = LocalBlobStore(tmp_path / "blobs")
-        self.documents = DocumentService(db, self.blobs, self.vectors, max_bytes=2**20)
+        self.documents = DocumentService(db, self.blobs, self.vectors, max_bytes=2**20, quota_bytes=10 * 2**20,
+                                         total_bytes=100 * 2**20)
         ingestor = Ingestor(tmp_path / "files", partial(split_pages_fixed, tokenizer=word_tokenizer, chunk_size=400,
                                                         overlap=50), EMBEDDER, self.vectors,
                             DocumentRegistry(tmp_path / "unused.sqlite", "service"))
@@ -146,3 +148,52 @@ def test_a_job_left_running_by_a_stopped_worker_is_queued_again(world):
         [job] = JobStore(conn).requeue_abandoned()
 
     assert job.status == "queued" and world.worker.run_once() and world.texts(world.a) == {"Phạt 8%."}
+
+
+def _zip(entries: dict[str, bytes]) -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in entries.items():
+            z.writestr(name, data)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("name, data, message", [
+    ("hd.pdf", b"<html>khong phai pdf</html>", "not a PDF"),
+    ("hd.docx", b"not a zip at all", "not a Word"),
+    ("hd.docx", _zip({"readme.txt": b"a zip, but no Word document"}), "not a Word"),
+    ("hd.docx", _zip({"word/document.xml": b"0" * (10 * 2**20 + 1)}), "unpacks to more than 10 MB"),
+], ids=["pdf-in-name-only", "docx-not-zip", "zip-not-docx", "zip-bomb"])
+def test_files_whose_bytes_are_not_what_their_name_says_are_refused(world, name, data, message):
+    with pytest.raises(DocumentError, match=message):
+        world.documents.upload(world.a, name, data)
+    assert world.documents.documents(world.a) == []
+
+
+def test_a_pdf_header_after_a_little_junk_is_accepted(world):
+    version, _ = world.documents.upload(world.a, "hd.pdf", b"\n\n%PDF-1.7\n...")
+    assert version.file_name == "hd.pdf"
+
+
+def _limited(world, quota_bytes, total_bytes) -> DocumentService:
+    return DocumentService(world.db, world.blobs, world.vectors, max_bytes=2**20, quota_bytes=quota_bytes,
+                           total_bytes=total_bytes)
+
+
+def test_an_organisation_over_its_quota_is_refused_and_deleting_frees_room(world):
+    first = _docx("Điều 1. Phạt 8%.")
+    documents = _limited(world, quota_bytes=len(first) + 100, total_bytes=100 * 2**20)
+    version, _ = documents.upload(world.a, "hd1.docx", first)
+    with pytest.raises(DocumentError, match="dung lượng lưu tài liệu"):
+        documents.upload(world.a, "hd2.docx", _docx("Điều 2. Phạt 5%."))
+    documents.upload(world.b, "khac.docx", _docx("Điều 2. Phạt 5%."))  # another organisation has its own quota
+    documents.delete(world.a, version.document_id)
+    documents.upload(world.a, "hd2.docx", _docx("Điều 2. Phạt 5%."))
+
+
+def test_a_full_server_refuses_every_organisation(world):
+    first = _docx("Điều 1. Phạt 8%.")
+    documents = _limited(world, quota_bytes=10 * 2**20, total_bytes=len(first) + 100)
+    documents.upload(world.a, "hd1.docx", first)
+    with pytest.raises(DocumentError, match="Máy chủ đã hết dung lượng"):
+        documents.upload(world.b, "khac.docx", _docx("Điều 2. Phạt 5%."))

@@ -108,7 +108,7 @@ def _numbers(text: str) -> set[str]:
 
 
 def _ranked(rec: RunRecord) -> list[str]:
-    """Texts of the search hits by rank: the retrieved children from R1 on, the contexts in R0."""
+    """Texts of the search hits by rank: the retrieved children with structured chunking, the contexts otherwise."""
     return [c["text"] for c in rec.retrieved or rec.contexts]
 
 

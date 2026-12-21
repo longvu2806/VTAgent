@@ -120,6 +120,19 @@ class DocumentStore:
         self.conn.execute("DELETE FROM documents WHERE id = %s AND tenant_id = %s", (document_id, self.tenant_id))
         return versions
 
+    def stored_bytes(self) -> int:
+        """The tenant's files on disk: each distinct file once, every kept version included."""
+        return stored_bytes(self.conn, self.tenant_id)
+
     def sha_in_use(self, sha256: str) -> bool:
         return self.conn.execute("SELECT 1 FROM document_versions WHERE tenant_id = %s AND sha256 = %s LIMIT 1",
                                  (self.tenant_id, sha256)).fetchone() is not None
+
+
+def stored_bytes(conn: Connection, tenant_id: str | None = None) -> int:
+    """Bytes of original files on disk, of one tenant or of all. A file is stored once per tenant however many
+    versions hold it."""
+    where, params = ("WHERE tenant_id = %s", (tenant_id,)) if tenant_id else ("", ())
+    row = conn.execute("SELECT COALESCE(SUM(size_bytes), 0) AS n FROM"
+                       f" (SELECT DISTINCT tenant_id, sha256, size_bytes FROM document_versions {where}) f", params).fetchone()
+    return int(row["n"])

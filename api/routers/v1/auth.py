@@ -21,6 +21,7 @@ STATE_COOKIE = "vtagent_oauth_state"
 SIGNUP_COOKIE = "vtagent_signup_organisation"  # the organisation someone signing up with Google named
 STATE_TTL_S = 600
 AFTER_SIGN_IN = "/"  # the web UI
+LOCKED = "Đăng nhập sai quá nhiều lần. Hãy thử lại sau {minutes} phút."
 
 
 def _me(svc: Services, who: Identity) -> Me:
@@ -36,11 +37,18 @@ def _set_session(response: Response, svc: Services, token: str) -> None:
 
 
 @router.post("/auth/login", response_model=Me)
-def login(body: SignIn, response: Response, svc: Services = Depends(services)) -> Me:
+def login(body: SignIn, request: Request, response: Response, svc: Services = Depends(services)) -> Me:
+    """Too many failures for an email, or from one client address, refuse it for a while (429)."""
+    email, address = f"email:{body.email.strip().lower()}", f"address:{request.client.host if request.client else ''}"
+    if wait_s := svc.signin.wait_s(email, address):
+        raise HTTPException(429, LOCKED.format(minutes=-(-wait_s // 60)), headers={"Retry-After": str(wait_s)})
     try:
         token, who = svc.auth.sign_in_password(body.email, body.password, body.tenant_id)
     except AuthError as e:
+        per_email, per_address = svc.signin_limits
+        svc.signin.failed({email: per_email, address: per_address})
         raise HTTPException(401, str(e)) from e
+    svc.signin.succeeded(email)
     _set_session(response, svc, token)
     return _me(svc, who)
 

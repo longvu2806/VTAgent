@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import mimetypes
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 
 from api.deps import services
@@ -12,6 +13,22 @@ from api.routers.v1 import auth, chat, documents
 from services.container import Services
 
 API_PREFIX = "/api/v1"
+# pdf.js runs its worker from a .mjs file, and browsers run a module only when it is served as JavaScript. The
+# system's own table may say otherwise (Windows says text/plain).
+mimetypes.add_type("text/javascript", ".mjs")
+# Sent with every response. The UI loads everything from this origin:
+#   - pdf.js runs its worker from here and decodes some images with WebAssembly;
+#   - React and the component library set inline styles.
+# Nothing may frame the app.
+SECURITY_HEADERS = {
+    "Content-Security-Policy": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; "
+                               "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; "
+                               "worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; "
+                               "frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "same-origin",
+}
 
 
 def create_app(svc: Services, web_dir: Path | None = None) -> FastAPI:
@@ -20,6 +37,13 @@ def create_app(svc: Services, web_dir: Path | None = None) -> FastAPI:
     # /openapi.json.
     app = FastAPI(title="VTAgent", version="1.0", docs_url=None, redoc_url=None)
     app.state.services = svc
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):
+        response = await call_next(request)
+        for name, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
+        return response
 
     v1 = APIRouter(prefix=API_PREFIX)
 

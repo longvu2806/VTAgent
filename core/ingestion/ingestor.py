@@ -39,12 +39,12 @@ class Ingestor:
         embed_batch_size: int = 64,
     ):
         self.files_dir = files_dir
-        self.chunker = chunker  # split_pages_fixed (R0) or split_structured (R1), configured
+        self.chunker = chunker  # split_pages_fixed or split_structured, configured
         self.embedder = embedder
         self.store = store
         self.registry = registry
-        self.sparse_encoder = sparse_encoder  # hybrid search (R3): BM25 or bge-m3 term weights
-        self.context_header = context_header  # R2: (title, number, section) -> header; None: no header
+        self.sparse_encoder = sparse_encoder  # hybrid search: BM25 or bge-m3 term weights
+        self.context_header = context_header  # contextual headers: (title, number, section) -> header; None: no header
         self.parse_workers = parse_workers  # processes parsing files ahead of embedding (ingest_many)
         self.embed_batch_size = embed_batch_size  # chunks per embedding request
         files_dir.mkdir(parents=True, exist_ok=True)
@@ -102,7 +102,7 @@ class Ingestor:
         return record
 
     def _store(self, chunks: list[Chunk]) -> int:
-        texts = [f"{c.header}\n{c.text}" if c.header else c.text for c in chunks]  # R2: the header is searched too
+        texts = [f"{c.header}\n{c.text}" if c.header else c.text for c in chunks]  # the contextual header is searched too
         with timed(f"embed {len(chunks)} chunks"):
             # In batches: Ollama dropped a single request of 503 chunks (a 168-page law) after ~30 s.
             vectors = [v for i in range(0, len(texts), self.embed_batch_size)

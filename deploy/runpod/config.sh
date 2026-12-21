@@ -16,10 +16,12 @@ mkdir -p "$W/logs" "$W/run"
 # Weights are quantized to FP8 as they load. The rest of the card holds the cache of running requests and bge-m3,
 # and leaves about 4 GB for the reranker.
 GPU_MB="$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2> /dev/null | head -n 1 || true)"
+# QUESTIONS: questions the service answers at once; more are refused as "overloaded". On a 48 GB card with the 27B, a
+# question was as fast with 8 running as with 4, and about 3× slower with 16. The 24 GB figure is a cautious guess.
 if [ "${GPU_MB:-0}" -ge 40000 ]; then
-  : "${LLM_MODEL:=Qwen/Qwen3.6-27B}" "${LLM_MEMORY:=0.76}" "${EMBED_MEMORY:=0.05}"
+  : "${LLM_MODEL:=Qwen/Qwen3.6-27B}" "${LLM_MEMORY:=0.76}" "${EMBED_MEMORY:=0.05}" "${QUESTIONS:=8}"
 else
-  : "${LLM_MODEL:=Qwen/Qwen3.5-9B}" "${LLM_MEMORY:=0.70}" "${EMBED_MEMORY:=0.10}"
+  : "${LLM_MODEL:=Qwen/Qwen3.5-9B}" "${LLM_MEMORY:=0.70}" "${EMBED_MEMORY:=0.10}" "${QUESTIONS:=4}"
 fi
 : "${MAX_LEN:=40960}"  # the critic's rewrite reads up to ~26k tokens of passages and writes up to 2k
 : "${MAX_SEQS:=16}"    # requests decoded at once
@@ -45,6 +47,7 @@ export VTAGENT_TOP_K=10
 export VTAGENT_CONTEXT_BUDGET_TOKENS=5000
 export VTAGENT_CRITIC=true
 export VTAGENT_ANALYST=true
+export VTAGENT_MAX_QUESTIONS_RUNNING="$QUESTIONS"
 
 # models_up: true when both vLLM servers and Qdrant answer
 models_up() {

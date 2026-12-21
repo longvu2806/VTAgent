@@ -174,7 +174,7 @@ def test_same_file_is_indexed_again_for_another_collection(tmp_path, word_tokeni
 
 
 def _hybrid(tmp_path, tokenizer, embedder, client, contract, llm, score):
-    """Ingest with BM25 sparse vectors, then a pipeline with hybrid search and reranking (R4)."""
+    """Ingest with BM25 sparse vectors, then a pipeline with hybrid search and reranking."""
     bm25 = BM25Encoder(k1=1.2, b=0.75, avg_len=10)
     Ingestor(tmp_path / "files", partial(split_pages_fixed, tokenizer=tokenizer, chunk_size=400, overlap=50),
              embedder, VectorStore(client, "hybrid", sparse_idf=True), DocumentRegistry(tmp_path / "db.sqlite", "hybrid"),

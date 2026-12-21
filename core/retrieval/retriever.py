@@ -37,7 +37,7 @@ class Retriever:
         self.embedder = embedder
         self.store = store
         self.top_k = top_k
-        self.assemble = assemble  # None: the LLM reads the hits as they are (R0)
+        self.assemble = assemble  # None: the LLM reads the hits as they are
         self.sparse_encoder = sparse_encoder  # None: dense search only
         self.rerank = rerank  # None: keep the search order
         self.candidates = candidates or top_k  # hits each search contributes to fusion and reranking

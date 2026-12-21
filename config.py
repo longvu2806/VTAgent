@@ -50,7 +50,7 @@ class Settings(BaseSettings):
     # Chunking: "fixed" = windows of chunk_size tokens per page; "structured" = parent–child chunks
     # along the document's outline: Chương / Điều / Khoản / Điểm, numbered or markdown headings
     chunking: Literal["fixed", "structured"] = "fixed"
-    contextual_headers: bool = False  # R2: chunks embedded with document title and section (needs its own collection)
+    contextual_headers: bool = False  # chunks embedded with document title and section (needs its own collection)
     chunk_size: int = 400  # tokens (fixed)
     chunk_overlap: int = 50  # tokens (fixed)
     child_min_tokens: int = 80  # structured: smaller children merge with the next
@@ -60,10 +60,10 @@ class Settings(BaseSettings):
 
     # Retrieval. A sparse type needs its own collection (VTAGENT_COLLECTION).
     top_k: int = 5
-    sparse: Literal["none", "bm25", "bge-m3"] = "none"  # hybrid search: R3 = bm25, R3′ = bge-m3
+    sparse: Literal["none", "bm25", "bge-m3"] = "none"  # hybrid search: BM25 or bge-m3 sparse weights
     normalize_numbers: bool = False  # bm25 only: "160 triệu" and "160.000.000" become one token
     bge_m3_precision: Literal["int8", "fp32"] = "int8"  # bge-m3 sparse model; int8 fits the RAM budget
-    rerank: bool = False  # R4: cross-encoder reranks the candidates down to top_k
+    rerank: bool = False  # cross-encoder reranks the candidates down to top_k
     reranker_repo: str = "onnx-community/bge-reranker-v2-m3-ONNX"
     reranker_file: str = "onnx/model_int8.onnx"  # ONNX int8 on the CPU; onnx/model_fp16.onnx on a GPU
     rerank_device: Literal["cpu", "cuda"] = "cpu"  # cuda needs onnxruntime-gpu in place of onnxruntime
@@ -99,6 +99,19 @@ class Settings(BaseSettings):
     session_ttl_hours: int = 12
     allow_signup: bool = True  # anyone may create an account with an organisation of its own; false: invitations only
     max_upload_mb: int = 50
+    # Disk for original files (each kept version counts; the index takes about as much again). Signing up is open, so
+    # the whole server has a ceiling too.
+    max_storage_mb_per_organisation: int = 500
+    max_storage_mb_total: int = 10240
+    # Abuse limits. Failed sign-ins lock an email for a while, and a client address after more of them (many people
+    # can share one address). Questions take the GPU for minutes, so each person has a few running at once at most.
+    signin_max_failures: int = 5
+    signin_max_failures_per_address: int = 20
+    signin_lock_minutes: int = 7
+    max_questions_per_user: int = 2  # running at once
+    # All users together; more are refused at once instead of queueing. Measured on one 48 GB GPU with the 27B: a
+    # question is as fast with 8 running as with 4, and about 3× slower with 16.
+    max_questions_running: int = 8
     worker_poll_s: float = 2.0  # how often an idle worker looks for a queued file
     # Sign-in with Google (OpenID Connect). Unset: only accounts with a password. The client is created in
     # Google Cloud Console with the redirect URI {public_base_url}/api/v1/auth/google/callback.
@@ -108,6 +121,8 @@ class Settings(BaseSettings):
 
 JUDGE_SETTINGS = {"judge_base_url", "judge_api_key"}  # do not affect generated answers
 SERVICE_SETTINGS = {"database_url", "blob_root", "public_base_url", "session_ttl_hours", "allow_signup", "max_upload_mb",
-                    "worker_poll_s", "google_client_id", "google_client_secret"}  # nor do these
+                    "max_storage_mb_per_organisation", "max_storage_mb_total", "signin_max_failures", "signin_max_failures_per_address", "signin_lock_minutes",
+                    "max_questions_per_user", "max_questions_running", "worker_poll_s", "google_client_id",
+                    "google_client_secret"}  # nor do these
 
 settings = Settings()

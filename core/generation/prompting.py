@@ -8,7 +8,7 @@ from core.models import Chunk, Citation, RetrievedChunk
 
 NOT_FOUND = "Không tìm thấy thông tin này trong tài liệu đã nạp."
 
-# Chosen by the `prompt` setting. v2 adds rules against the answer errors found in the R4 run:
+# Chosen by the `prompt` setting. v2 adds rules against the answer errors found in an error analysis:
 # items listed for a range they only partly match, answers longer than asked, documents named
 # by their file name, whole questions refused when the sources answer part of them.
 SYSTEM_PROMPTS = {

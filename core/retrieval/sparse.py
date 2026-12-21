@@ -2,9 +2,9 @@
 dense vectors blur ("160.000.000 đồng", "67/2025/QH15", "Điều 16").
 
 Two encoders with the same interface, chosen by configuration:
-- ``BM25Encoder`` (R3): BM25 term frequencies over a tokenizer that keeps numbers and codes
+- ``BM25Encoder``: BM25 term frequencies over a tokenizer that keeps numbers and codes
   whole and adds adjacent-syllable pairs for Vietnamese compounds; Qdrant applies the IDF.
-- ``BgeM3SparseEncoder`` (R3′): bge-m3's learned lexical weights, through onnxruntime.
+- ``BgeM3SparseEncoder``: bge-m3's learned lexical weights, through onnxruntime.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ class SparseEncoder(Protocol):
     def query(self, text: str) -> SparseVector: ...
 
 
-# --- BM25 (R3) ---------------------------------------------------------------------------------
+# --- BM25 -------------------------------------------------------------------------------------
 
 TOKEN = re.compile(r"\d+(?:[.,]\d+)*%?|\w+(?:[-/]\w+)*", re.UNICODE)
 _MARKDOWN = re.compile(r"[*_#]")  # emitted by the PDF parser; "_" would glue onto words
@@ -101,7 +101,7 @@ class BM25Encoder:
         return SparseVector(terms, [1.0] * len(terms))
 
 
-# --- bge-m3 lexical weights (R3′) -----------------------------------------------------------------
+# --- bge-m3 lexical weights ---------------------------------------------------------------------
 
 class BgeM3SparseEncoder:
     """bge-m3's sparse head through onnxruntime (bge-m3-lite). Term ids are tokenizer ids and

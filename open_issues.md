@@ -6,11 +6,11 @@
 
 # 16/10/2026 — Generation: refusals and questions that lack information
 
-Handle before further chunking work (R2+).
+Handle before further chunking work.
 
 ## 1. Refuses although the answer is in the context
 
-- R1 false refusals: #27, #51, #69, #71. R0 also had #2, #56, #68, #72. In all of them the
+- Structured-chunking false refusals: #27, #51, #69, #71. The baseline also had #2, #56, #68, #72. In all of them the
   article holding the answer was in the sources: a generation problem, not retrieval.
 - Cause: the system prompt says "if the sources do not contain the answer, reply exactly
   NOT_FOUND" (`core/prompting.py`). The model reads it as all-or-nothing and refuses when no

@@ -38,7 +38,7 @@ def test_overlap_must_be_smaller_than_chunk(word_tokenizer):
         split_fixed(WORDS, word_tokenizer, chunk_size=4, overlap=4)
 
 
-# --- structured (R1) ---
+# --- structured ---
 
 LAW_PAGE_5 = """CHƯƠNG I
 QUY ĐỊNH CHUNG
@@ -325,7 +325,7 @@ def test_a_quote_that_never_closes_quotes_its_own_line_only(word_tokenizer):
                                                                        "Điều 2. X › Khoản 3"]
 
 
-# --- contextual headers (R2) ---
+# --- contextual headers ---
 
 def _words(text):
     return len(text.split())

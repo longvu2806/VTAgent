@@ -25,7 +25,7 @@ class VectorStore:
 
     ``sparse_idf``: None = dense only; True = sparse with IDF applied by Qdrant (BM25);
     False = sparse with learned weights, no IDF (bge-m3). ``contextual_headers``: the chunks were
-    embedded with their R2 header. ``tenant_id``: every read sees that tenant's chunks only."""
+    embedded with their contextual header. ``tenant_id``: every read sees that tenant's chunks only."""
 
     def __init__(self, client: QdrantClient, collection: str, sparse_idf: bool | None = None,
                  contextual_headers: bool = False, tenant_id: str | None = None):
@@ -163,7 +163,7 @@ class VectorStore:
         if points and headers != self.contextual_headers:
             built, needed = ("with", "without") if headers else ("without", "with")
             raise CollectionMismatchError(
-                f"collection {self.collection!r} holds chunks {built} contextual headers (R2), but the configuration "
+                f"collection {self.collection!r} holds chunks {built} contextual headers, but the configuration "
                 f"needs them {needed}; set VTAGENT_COLLECTION to a collection built for this configuration")
         self._layout_checked = True
 

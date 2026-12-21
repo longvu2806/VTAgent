@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from core.models import Answer, Chunk
     from core.storage.vector_store import VectorStore
     from services.auth.store import Identity
+    from services.chat.limits import QuestionLimits
     from services.db import Database
 
 
@@ -24,8 +25,9 @@ class ChatError(Exception):
 
 
 class ChatService:
-    def __init__(self, db: Database, agent_for: Callable[[str], Agent], vectors: VectorStore):
+    def __init__(self, db: Database, agent_for: Callable[[str], Agent], vectors: VectorStore, limits: QuestionLimits):
         self.db = db
+        self.limits = limits  # questions running at once, per person and in all
         self.agent_for = agent_for  # tenant -> its agent, whose every search sees that tenant only
         self.vectors = vectors  # the shared collection; passages are read through a view of one tenant
         self._agents: dict[str, Agent] = {}
@@ -38,7 +40,7 @@ class ChatService:
     def ask(self, who: Identity, question: str, conversation_id: UUID | None = None,
             on_stage: Callable[[str], None] | None = None) -> tuple[UUID, UUID, Answer, int]:
         """Returns the conversation, the turn, the answer and the time it took in ms. ``on_stage(node)`` is told each
-        stage of the agents as it starts."""
+        stage of the agents as it starts. Raises ``Busy`` when the asker or the server has too many running."""
         question = question.strip()
         if not question:
             raise ChatError("the question is empty")
@@ -46,13 +48,14 @@ class ChatService:
             with self.db.transaction() as conn:
                 if not ChatStore(conn, who.tenant_id, who.user_id).owns(conversation_id):
                     raise ChatError("no such conversation")
-        started = time.perf_counter()
-        agent = self._agent(who.tenant_id)
-        if on_stage is None:
-            answer = agent.ask(question)  # outside any transaction: it can take minutes
-        else:
-            with stages(on_stage):
-                answer = agent.ask(question)
+        with self.limits.admit(str(who.user_id)):
+            started = time.perf_counter()
+            agent = self._agent(who.tenant_id)
+            if on_stage is None:
+                answer = agent.ask(question)  # outside any transaction: it can take minutes
+            else:
+                with stages(on_stage):
+                    answer = agent.ask(question)
         latency_ms = round((time.perf_counter() - started) * 1000)
         with self.db.transaction() as conn:
             chats = ChatStore(conn, who.tenant_id, who.user_id)

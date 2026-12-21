@@ -15,12 +15,15 @@ from core.storage.vector_store import VectorStore
 from services.container import Services
 from services.auth.google import GoogleIdentity, GoogleSignInError
 from services.auth.service import AuthService
+from services.auth.throttle import SignInThrottle
+from services.chat.limits import QuestionLimits
 from services.chat.service import ChatService
 from services.documents.service import DocumentService
 from services.storage.blobs import LocalBlobStore
 from services.tenancy.service import create_tenant
 
 PASSWORD = "mot-mat-khau-dai"
+NOW = [0.0]  # the sign-in throttle's clock, in seconds
 
 
 class FakeGraph:
@@ -64,9 +67,11 @@ def app(db, tmp_path, vectors):
     create_tenant(db, "vinh-tam", "Vĩnh Tâm", "admin@vinhtam.vn", PASSWORD)
     create_tenant(db, "hoa-minh", "Hòa Minh", "boss@hoaminh.vn", PASSWORD)
     svc = Services(db=db, auth=AuthService(db, timedelta(hours=1), allow_signup=True),
-                   documents=DocumentService(db, LocalBlobStore(tmp_path / "blobs"), vectors, max_bytes=2**20),
-                   chat=ChatService(db, FakeGraph, vectors), google=FakeGoogle(GoogleIdentity("g-1", "lan@vinhtam.vn", True, "Lan")),
-                   secure_cookies=False)
+                   documents=DocumentService(db, LocalBlobStore(tmp_path / "blobs"), vectors, max_bytes=2**20,
+                                             quota_bytes=10 * 2**20, total_bytes=100 * 2**20),
+                   chat=ChatService(db, FakeGraph, vectors, QuestionLimits(per_user=2, total=16)),
+                   google=FakeGoogle(GoogleIdentity("g-1", "lan@vinhtam.vn", True, "Lan")),
+                   signin=SignInThrottle(lock_s=7 * 60, clock=lambda: NOW[0]), signin_limits=(5, 20), secure_cookies=False)
     return create_app(svc)
 
 
@@ -219,11 +224,13 @@ def test_the_built_ui_is_served_and_its_routes_fall_back_to_the_index(db, tmp_pa
     (web / "assets").mkdir(parents=True)
     (web / "index.html").write_text("<div id=root></div>")
     (web / "assets" / "app.js").write_text("console.log(1)")
+    (web / "assets" / "pdf.worker.mjs").write_text("postMessage(1)")
     svc = Services(db=db, auth=AuthService(db, timedelta(hours=1)), documents=None, chat=None, google=None,
-                   secure_cookies=False)
+                   signin=SignInThrottle(lock_s=60), signin_limits=(5, 20), secure_cookies=False)
     client = TestClient(create_app(svc, web))
 
     assert client.get("/assets/app.js").text == "console.log(1)"
+    assert client.get("/assets/pdf.worker.mjs").headers["content-type"].startswith("text/javascript")
     assert client.get("/c/123").text == "<div id=root></div>"  # a page of the UI's router
     assert client.get("/../../etc/passwd").text == "<div id=root></div>"
     assert client.get("/api/v1/nothing").status_code == 404
@@ -249,3 +256,44 @@ def test_a_new_google_account_names_its_organisation_at_the_start(app):
     assert client.get("/api/v1/auth/google/callback", params={"code": "good-code", "state": state}).status_code == 302
     me = client.get("/api/v1/auth/me").json()
     assert (me["email"], me["role"], me["tenants"][0]["name"]) == ("lan@vinhtam.vn", "admin", "Văn phòng Lan")
+
+
+def test_five_wrong_passwords_lock_the_email_for_seven_minutes(app):
+    NOW[0] = 0.0
+    client = TestClient(app)
+    wrong = {"email": "admin@vinhtam.vn", "password": "sai"}
+    assert [client.post("/api/v1/auth/login", json=wrong).status_code for _ in range(5)] == [401] * 5
+    locked = client.post("/api/v1/auth/login", json={"email": "admin@vinhtam.vn", "password": PASSWORD})
+    assert locked.status_code == 429 and locked.headers["retry-after"] == str(7 * 60)
+    assert "7 phút" in locked.json()["detail"]
+    assert client.post("/api/v1/auth/login", json={"email": "boss@hoaminh.vn", "password": PASSWORD}).status_code == 200
+    NOW[0] = 7 * 60
+    assert client.post("/api/v1/auth/login", json={"email": "admin@vinhtam.vn", "password": PASSWORD}).status_code == 200
+
+
+def test_a_signed_in_user_starts_counting_again(app):
+    NOW[0] = 1000.0
+    client = TestClient(app)
+    for _ in range(4):
+        client.post("/api/v1/auth/login", json={"email": "admin@vinhtam.vn", "password": "sai"})
+    assert client.post("/api/v1/auth/login", json={"email": "admin@vinhtam.vn", "password": PASSWORD}).status_code == 200
+    assert client.post("/api/v1/auth/login", json={"email": "admin@vinhtam.vn", "password": "sai"}).status_code == 401
+
+
+def test_a_user_with_too_many_questions_running_gets_429(app):
+    a = _client(app)
+    app.state.services.chat.limits.per_user = 0  # as if two of theirs were still running
+    refused = a.post("/api/v1/ask", json={"question": "Mức phạt?"})
+    assert refused.status_code == 429 and "chưa trả lời xong" in refused.json()["detail"]
+
+
+@pytest.mark.parametrize("name, data", [("hd.pdf", b"<html>not a pdf</html>"), ("hd.docx", b"PK\x03\x04 not a zip")],
+                         ids=["pdf", "docx"])
+def test_a_file_whose_bytes_are_not_its_format_gets_400(app, name, data):
+    assert _client(app).post("/api/v1/documents", files={"file": (name, data)}).status_code == 400
+
+
+def test_every_response_carries_the_security_headers(app):
+    headers = TestClient(app).get("/api/v1/auth/providers").headers
+    assert "frame-ancestors 'none'" in headers["content-security-policy"]
+    assert headers["x-content-type-options"] == "nosniff" and headers["x-frame-options"] == "DENY"

@@ -22,6 +22,9 @@ def main() -> None:
     serve = commands.add_parser("serve", help="run the API")
     serve.add_argument("--host", default="127.0.0.1", help="0.0.0.0 only behind a firewall or in a container")
     serve.add_argument("--port", type=int, default=8080)
+    serve.add_argument("--forwarded-allow-ips", default="127.0.0.1",
+                       help="proxies whose X-Forwarded-For names the client (failed sign-ins are counted per client);"
+                            " '*' only when nothing but the proxy can reach the API")
     tenant = commands.add_parser("create-tenant", help="create an organisation with its first administrator")
     tenant.add_argument("tenant_id", help="lower-case letters, digits and '-'; also its folder of files")
     tenant.add_argument("name")
@@ -38,7 +41,8 @@ def main() -> None:
         from api.app import create_app
         from service_factory import build_services
 
-        uvicorn.run(create_app(build_services(), WEB_DIST), host=args.host, port=args.port)
+        uvicorn.run(create_app(build_services(), WEB_DIST), host=args.host, port=args.port, proxy_headers=True,
+                    forwarded_allow_ips=args.forwarded_allow_ips)
     elif args.command == "create-tenant":
         from service_factory import database
         from services.tenancy.service import create_tenant

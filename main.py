@@ -1,4 +1,4 @@
-"""VTAgent command line — index documents, ask questions through the agent graph (configs R0–R4, see .env.example)."""
+"""VTAgent command line — index documents, ask questions through the configured agent (see .env.example)."""
 
 import argparse
 from pathlib import Path

@@ -52,7 +52,7 @@ Rules behind the split:
 - Where the meaning of an answer must be understood, use an LLM judge, and validate it
   against human labels (section 10).
 - Report every primary metric with a 95 % confidence interval and break results down by
-  question category: R0 already retrieves 93 % of the evidence, so differences between
+  question category: the baseline already retrieves 93 % of the evidence, so differences between
   configurations show mainly per category.
 
 Removed from earlier versions: *key point coverage* (lexical word overlap; it scored a
@@ -112,21 +112,21 @@ A chunk is **relevant** to a question when it contains at least one of its quote
 
 ### Retrieved chunks
 
-The chunks the search returned, in rank order. R0 shows them to the LLM as they are, so
+The chunks the search returned, in rank order. The baseline shows them to the LLM as they are, so
 they are also its **contexts** (`contexts` in the record, labelled `[S1]`, `[S2]`, … in the
-prompt). R0 stores the top 5.
+prompt). The baseline stores the top 5.
 
 With structured chunking, the search returns child chunks (one Khoản each) and context assembly swaps
 them for their parent articles before the LLM reads them, in document order.
 The record then keeps both:
 
 - `retrieved`: the child chunks by rank. The code retrieval metrics (§4.1–4.3) use these,
-  so they measure the search itself and stay comparable with R0: a whole article would
+  so they measure the search itself and stay comparable with the baseline: a whole article would
   contain the evidence more often and inflate recall, and document order has no ranks.
 - `contexts`: the assembled sources the LLM read. Citation metrics and every judge metric
   (context precision and recall included) use these.
 
-With hybrid search (R3), `score` is the RRF fusion score. With reranking (R4), `retrieved`
+With hybrid search, `score` is the RRF fusion score. With reranking, `retrieved`
 holds the top-k child chunks after reranking, and `score` is the reranker's relevance
 in [0, 1]. The retrieval metrics therefore measure the chunks the LLM actually reads.
 
@@ -170,7 +170,7 @@ MRR   = mean of rr(q)
 ```
 
 Example (question 74): rank 1 irrelevant, rank 2 relevant → 0.5. Models attend most to
-what they read first; reranking (R4) should raise this value.
+what they read first; reranking should raise this value.
 
 ### 4.3 `ndcg_at_k`: are the relevant chunks ranked first?
 
@@ -430,7 +430,7 @@ the judge is considered unreachable and the remaining calls are skipped.
 OpenRouter may route one model to several providers; set `providers` in `score.toml` to
 pin one so reruns are judged by the same backend. Providers also update the model behind
 a name (DeepSeek's `deepseek-v4-flash` may now serve V4.1): keep one model id for every
-configuration R0–R5 and report it with the scoring date.
+configuration and report it with the scoring date.
 
 ### Judge noise (measured)
 
@@ -438,7 +438,7 @@ Temperature 0 does not make the judge deterministic. Judging the same 8 answers 
 times (DeepSeek `deepseek-flash`, 2026-10-09) gave means that moved by up to 0.07
 (faithfulness 0.69 / 0.73 / 0.76) and single questions that moved by up to 0.52. The
 cache freezes one draw, so a report is reproducible, but a difference between two
-configurations is only meaningful if it exceeds this noise: judge R0 two or three times
+configurations is only meaningful if it exceeds this noise: judge the baseline two or three times
 to estimate it, and report judge metrics with confidence intervals.
 
 ### Validation (required before reporting judge metrics)
@@ -504,7 +504,7 @@ free and offline). Report the parameter values with any published number.
 | The judge is an LLM | Verdicts are noisy and may be biased | Temperature 0, cache, different model family, kappa validation |
 | Evidence quotes are hand-picked | A missing quote makes recall look better | Cross-check with `context_recall`; the dataset builder checks quotes against the source |
 | Larger chunks contain quotes more easily | Recall favours coarse chunking | Report mean `input_tokens` next to retrieval metrics |
-| `recall_at_k` is capped by what the run stored | R0 stores 5 chunks, so recall@40 cannot be computed | Pipelines with reranking must store their candidates |
+| `recall_at_k` is capped by what the run stored | The baseline stores 5 chunks, so recall@40 cannot be computed | Pipelines with reranking must store their candidates |
 | Refusal detection is a prefix match | A refusal worded differently counts as an answer | Add phrases to `refusal_phrases` |
 | `semantic_similarity` ignores negation and numbers | Contradictory answers can score high | Reference only |
 | Single-document corpus | Retrieval is easier than with several documents | State it; the contract dataset adds documents |
@@ -514,9 +514,9 @@ free and offline). Report the parameter values with any published number.
 
 | Metric | Needs |
 |---|---|
-| Recall@40 | Pipelines that expose their candidate list (R3/R4) |
+| Recall@40 | Pipelines that expose their candidate list (hybrid search, reranking) |
 | Confidence intervals and run comparison | A compare script over several runs (bootstrap) |
-| Calculation Accuracy, Risk Detection Precision / Recall, Profile Field Accuracy, JSON Validity Rate, LLM Calls per Query | Multi-agent pipeline (R5) and the contract dataset with new columns |
+| Calculation Accuracy, Risk Detection Precision / Recall, Profile Field Accuracy, JSON Validity Rate, LLM Calls per Query | Multi-agent pipeline and the contract dataset with new columns |
 
 ## 15. Adding a metric
 

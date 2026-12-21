@@ -33,7 +33,7 @@ class RunRecord:
     question: str
     answer: str = ""
     contexts: list[dict] = field(default_factory=list)  # chunks shown to the LLM, in [S#] order
-    retrieved: list[dict] = field(default_factory=list)  # search hits by rank, before context assembly (R1+)
+    retrieved: list[dict] = field(default_factory=list)  # search hits by rank, before context assembly (structured chunking)
     citations: list[dict] = field(default_factory=list)  # {"label", "chunk_id"}, as cited
     timings: dict[str, float] = field(default_factory=dict)  # pipeline stage -> seconds
     tokens: dict[str, int] = field(default_factory=dict)
@@ -71,7 +71,7 @@ def write_results(path: Path, items: list[EvalItem], records: dict[str, RunRecor
     rows = []
     for item, r in answered:
         by_id = {c["chunk_id"]: c for c in r.contexts}
-        hits = r.retrieved or r.contexts  # R0: no context assembly, the sources are the hits
+        hits = r.retrieved or r.contexts  # baseline: no context assembly, the sources are the hits
         rows.append({
             "id": item.id,
             "question": item.question,

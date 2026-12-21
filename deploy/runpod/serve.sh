@@ -11,10 +11,16 @@
 #   bash deploy/runpod/serve.sh stop                                            # stops the API and the worker
 #
 # Before you start, add 8080 to the pod's "Expose HTTP Ports". The app is then at
-# https://<pod id>-8080.proxy.runpod.net. That address is public:
-#   - people get in only with an account;
-#   - signing up is closed unless ALLOW_SIGNUP=true;
-#   - upload only documents that may leave the company (public or synthetic ones).
+# https://<pod id>-8080.proxy.runpod.net. That address is public, and anyone may sign up and use it (ALLOW_SIGNUP=false
+# closes signing up). Upload only documents that may leave the company (public or synthetic ones).
+#
+# The limits that protect it are settings (config.py), with these defaults:
+#   - 5 wrong passwords lock an email for 7 minutes, and 20 lock a client address;
+#   - each person may have 2 questions running at once, and the server 8 in all on a 48 GB card (4 on 24 GB);
+#     anyone beyond that is told the system is overloaded;
+#   - uploads are at most 50 MB and must really be PDF or DOCX;
+#   - each organisation stores at most 500 MB of files, and the server 10 GB in all.
+# The API and the worker run as the unprivileged user "vtagent": a flaw in a file parser does not give away the pod.
 set -euo pipefail
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 # shellcheck source=deploy/runpod/config.sh
@@ -77,18 +83,26 @@ export VTAGENT_DATABASE_URL="postgresql://vtagent:$PG_PASSWORD@127.0.0.1:5432/vt
 export VTAGENT_DATA_DIR="$W/service"
 export VTAGENT_BLOB_ROOT="$W/service/blobs"
 export VTAGENT_COLLECTION=vtagent_service
-export VTAGENT_ALLOW_SIGNUP="${ALLOW_SIGNUP:-false}"
+export VTAGENT_ALLOW_SIGNUP="${ALLOW_SIGNUP:-true}"
 if [ -n "${RUNPOD_POD_ID:-}" ]; then
   export VTAGENT_PUBLIC_BASE_URL="https://$RUNPOD_POD_ID-$API_PORT.proxy.runpod.net"
 else
   export VTAGENT_PUBLIC_BASE_URL="${PUBLIC_BASE_URL:-http://127.0.0.1:$API_PORT}"
 fi
 
-# The API and the worker, restarted so they run the code as it is now.
+# The API and the worker, restarted so they run the code as it is now, as the user "vtagent". It may write only its
+# own data and logs; it reads the code, the environment and the models.
+id vtagent > /dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin vtagent
+mkdir -p "$VTAGENT_DATA_DIR/home" "$VTAGENT_BLOB_ROOT"
+chown -R vtagent:vtagent "$VTAGENT_DATA_DIR"
+touch "$W/logs/api.log" "$W/logs/worker.log" && chown vtagent "$W/logs/api.log" "$W/logs/worker.log"
+AS_VTAGENT=(env HOME="$VTAGENT_DATA_DIR/home" setpriv --reuid=vtagent --regid=vtagent --init-groups)  # exec, same pid
 stop_app
-nohup "$PY" main_api.py serve --host 0.0.0.0 --port "$API_PORT" > "$W/logs/api.log" 2>&1 &
+# Only RunPod's proxy reaches port 8080, so the client address it forwards can be trusted.
+nohup "${AS_VTAGENT[@]}" "$PY" main_api.py serve --host 0.0.0.0 --port "$API_PORT" --forwarded-allow-ips '*' \
+  >> "$W/logs/api.log" 2>&1 &
 echo $! > "$W/run/api.pid"
-nohup "$PY" main_worker.py > "$W/logs/worker.log" 2>&1 &
+nohup "${AS_VTAGENT[@]}" "$PY" main_worker.py >> "$W/logs/worker.log" 2>&1 &
 echo $! > "$W/run/worker.pid"
 for _ in $(seq 1 60); do
   if curl -sf "http://127.0.0.1:$API_PORT/api/v1/auth/providers" > /dev/null; then break; fi
@@ -98,13 +112,11 @@ done
 
 # The first organisation and its administrator. The script asks for the administrator's password.
 if [ -n "${ADMIN_EMAIL:-}" ]; then
-  "$PY" main_api.py create-tenant "${ORG_ID:-demo}" "${ORG_NAME:-Demo}" "$ADMIN_EMAIL" \
+  "${AS_VTAGENT[@]}" "$PY" main_api.py create-tenant "${ORG_ID:-demo}" "${ORG_NAME:-Demo}" "$ADMIN_EMAIL" \
     || echo "organisation not created (it may exist already)"
 fi
 
 echo
 echo "VTAgent is up: $VTAGENT_PUBLIC_BASE_URL"
 echo "  logs: $W/logs/api.log, $W/logs/worker.log    stop: bash deploy/runpod/serve.sh stop"
-if [ -z "${ADMIN_EMAIL:-}" ]; then
-  echo "  no account yet? run again with ADMIN_EMAIL=you@example.vn ORG_NAME=\"Your organisation\""
-fi
+echo "  anyone can sign up at $VTAGENT_PUBLIC_BASE_URL/signup (ALLOW_SIGNUP=false closes it)"

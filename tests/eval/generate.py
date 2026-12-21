@@ -109,7 +109,7 @@ def _answer(item: EvalItem, ask: Callable[[str], Answer]) -> RunRecord:
         question=item.question,
         answer=answer.text,
         contexts=_ranked(answer.sources),
-        retrieved=_ranked(answer.retrieved) if answer.retrieved != answer.sources else [],  # R0: = contexts
+        retrieved=_ranked(answer.retrieved) if answer.retrieved != answer.sources else [],  # baseline: = contexts
         citations=[{"label": c.label, "chunk_id": c.chunk.chunk_id} for c in answer.citations],
         timings=answer.timings,
         tokens=answer.tokens,

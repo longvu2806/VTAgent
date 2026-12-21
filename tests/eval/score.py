@@ -163,7 +163,7 @@ def _chunking(s: dict) -> str:
 
 
 def _search(s: dict) -> str:
-    sparse = s.get("sparse", "none")  # runs before R3 have no such setting
+    sparse = s.get("sparse", "none")  # runs before hybrid search existed have no such setting
     search = "dense search" if sparse == "none" else f"dense + {sparse} search, RRF"
     if sparse == "bm25" and s.get("normalize_numbers"):
         search += ", numbers normalized"
