@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING, TypeVar
 
 from config import Settings
 from config import settings as default_settings
-from core.agent.query.graph import QueryGraph
 from core.generation.pipeline import RAGPipeline
 from core.generation.prompting import SYSTEM_PROMPTS
 from core.ingestion.chunkers.fixed import split_pages_fixed
@@ -30,6 +29,7 @@ if TYPE_CHECKING:
     from qdrant_client import QdrantClient
     from tokenizers import Tokenizer
 
+    from core.agent import Agent
     from core.agent.analyst.graph import Analyst
     from core.agent.critic.graph import Critic
     from core.retrieval.rerank import Score
@@ -37,8 +37,8 @@ if TYPE_CHECKING:
 
 Reply = TypeVar("Reply")  # the schema a model must fill
 
-FALLBACK_CHUNK_TOKENS = 300  # documents without recognised structure (SAD 6.2)
-CANDIDATES = 40  # hits from each of the dense and sparse searches, and reranked (SAD Table 9.1)
+FALLBACK_CHUNK_TOKENS = 300  # documents without recognised structure
+CANDIDATES = 40  # hits from each of the dense and sparse searches, and reranked
 ANALYST_POOL = 100  # passages reranked to find a question's documents: the right ones are among the first 10 for 96%
 ANALYST_INSIDE = 20  # passages reranked inside one document
 ANALYST_EXCERPTS, ANALYST_EXCERPT_CHARS = 2, 300  # what the model sees of each listed document
@@ -49,8 +49,7 @@ BM25_K1, BM25_B = 1.2, 0.75  # standard BM25 parameters
 BM25_AVG_LEN = 279  # mean BM25 tokens per child chunk, measured on the 9-document test corpus
 RERANK_MAX_TOKENS = 512  # question + child chunk (children are at most 400 tokens)
 RERANK_BATCH = 8
-MAX_ROUNDS = 2  # drafts per question: the first and one retry (SAD Table 9.1)
-CONTEXT_HEADER_TOKENS = 40  # R2 header limit (SAD Table 6.3)
+CONTEXT_HEADER_TOKENS = 40  # contextual header limit
 ANSWER_ROOM = 4096  # tokens of an Ollama context kept for the prompt's rules, the question and the answer
 NO_KEY = "EMPTY"  # a local OpenAI-compatible server (vLLM) takes any API key
 
@@ -156,12 +155,14 @@ def build_critic(s: Settings = default_settings, tenant_id: str | None = None) -
     )
 
 
-def build_query_graph(s: Settings = default_settings, tenant_id: str | None = None) -> QueryGraph:
-    """The multi-agent graph; its stub coordinator and validator keep the answers of the agent it runs:
-    the critic, the Analyst or the RAG pipeline. With ``tenant_id``, every search sees that tenant's documents only."""
-    agent = (build_critic(s, tenant_id) if s.critic else build_analyst(s, tenant_id) if s.analyst
-             else build_pipeline(s, tenant_id))
-    return QueryGraph(agent, max_rounds=MAX_ROUNDS)
+def build_agent(s: Settings = default_settings, tenant_id: str | None = None) -> Agent:
+    """What answers the questions: the critic (over the Analyst's evidence when that is on too), the Analyst, or
+    plain RAG. With ``tenant_id``, every search sees that tenant's documents only."""
+    if s.critic:
+        return build_critic(s, tenant_id)
+    if s.analyst:
+        return build_analyst(s, tenant_id)
+    return build_pipeline(s, tenant_id)
 
 
 def _check_context(s: Settings, evidence: int, setting: str) -> None:

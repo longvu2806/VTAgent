@@ -1,4 +1,4 @@
-"""Context assembly (SAD 6.7): the retrieved child chunks → the sources shown to the LLM."""
+"""Context assembly: the retrieved child chunks → the sources shown to the LLM."""
 
 from __future__ import annotations
 

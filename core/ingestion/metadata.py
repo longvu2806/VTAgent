@@ -1,5 +1,5 @@
-"""Document metadata read from a document's opening lines with fixed patterns, no model
-(SDD 5.4, FR-13): the number ("Số: 389/2026/NĐ-CP") and the title ("NGHỊ ĐỊNH" + its name)
+"""Document metadata read from a document's opening lines with fixed patterns, no model:
+the number ("Số: 389/2026/NĐ-CP") and the title ("NGHỊ ĐỊNH" + its name)
 that Vietnamese legal documents and contracts print above their first "Căn cứ" or Điều, or for
 any other document its first display heading."""
 

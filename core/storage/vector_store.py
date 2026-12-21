@@ -10,7 +10,7 @@ from core.models import Chunk, RetrievedChunk, SparseVector
 if TYPE_CHECKING:
     from qdrant_client import QdrantClient
 
-DENSE = "dense"  # vector names, shared by every config (SAD 7.3)
+DENSE = "dense"  # vector names, shared by every configuration
 SPARSE = "sparse"
 SCROLL_PAGE = 256  # points per request when reading chunks without a search
 
@@ -21,7 +21,7 @@ class CollectionMismatchError(ValueError):
 
 class VectorStore:
     """Chunk index in one Qdrant collection: dense vectors, plus sparse vectors for hybrid
-    search (R3) fused with the dense ranking by RRF (SAD 6.5).
+    search fused with the dense ranking by RRF.
 
     ``sparse_idf``: None = dense only; True = sparse with IDF applied by Qdrant (BM25);
     False = sparse with learned weights, no IDF (bge-m3). ``contextual_headers``: the chunks were

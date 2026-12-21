@@ -1,4 +1,4 @@
-"""R0 chunking: fixed-size token windows (SAD Table 6.5)."""
+"""Baseline chunking: fixed-size token windows."""
 
 from __future__ import annotations
 

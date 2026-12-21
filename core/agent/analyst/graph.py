@@ -1,4 +1,4 @@
-"""Analyst agent (SDD 6.4): gathers the evidence when the best few passages of a search cannot hold the answer.
+"""Analyst agent: gathers the evidence when the best few passages of a search cannot hold the answer.
 
 One short model call sorts the question by where its answer lies, from the question alone:
 - a detail: the passages plain RAG reads;

@@ -13,9 +13,9 @@ from core.generation.prompting import NOT_FOUND
 HEADERS = {"x-vercel-ai-ui-message-stream": "v1", "cache-control": "no-cache", "x-accel-buffering": "no"}
 DONE = "data: [DONE]\n\n"
 
-# The graph nodes the UI names. Others pass silently: the coordinator's "rag" wraps the whole agent and would
-# claim "writing" before the search, its validator, the analyst's "detail".
-STAGES = {"coordinator_route", "search", "gather_evidence", "sort", "choose", "read", "sweep", "catalogue",
+# The graph nodes the UI names. Others pass silently, such as the Analyst's "detail". Plain RAG is no graph and
+# streams no stage.
+STAGES = {"search", "gather_evidence", "sort", "choose", "read", "sweep", "catalogue",
           "write_draft", "criticise", "narrow", "plan_searches", "run_plan", "rewrite_answer", "finish"}
 
 

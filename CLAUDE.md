@@ -57,11 +57,12 @@ python main.py ask "Mức phạt chậm giao hàng?"  # ask a question
 python main_api.py create-tenant <id> "<name>" <admin email> [--google]
 python main_api.py serve --port 8080           # HTTP API under /api/v1
 python main_worker.py                          # indexes uploaded files
-bash deploy/runpod/bench.sh                     # on the GPU pod: benchmark through vLLM
+bash deploy/runpod/serve.sh                     # on a GPU pod (after setup.sh): the whole service, web on port 8080
+bash deploy/runpod/bench.sh                     # on a GPU pod: benchmark/final_150.csv, plain RAG and full system
 
 # Eval, two phases (tests/eval/, metrics specified in tests/eval/METRICS.md):
 # generate needs Ollama + Qdrant; score needs nothing for code metrics, and the
 # OpenRouter key (VTAGENT_JUDGE_API_KEY) + Ollama for the RAGAS metrics
-python -m tests.eval.generate data/test/luat_gtdb_2008_eval100.csv --name r0
+python -m tests.eval.generate benchmark/final_150.csv --name final   # the benchmark: benchmark/README.md
 python -m tests.eval.score data/eval_runs/r0 --skip ragas
 ```

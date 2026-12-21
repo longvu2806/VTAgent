@@ -1,4 +1,4 @@
-"""Reranking (R4, SAD 6.6): a cross-encoder reads the question together with each candidate
+"""Reranking: a cross-encoder reads the question together with each candidate
 chunk and rescores it — more accurate than comparing vectors, so it reorders the candidates
 of the search and keeps the best few. Scores below the threshold are dropped instead of
 filling the context with noise; with none left, the pipeline refuses without calling the LLM."""

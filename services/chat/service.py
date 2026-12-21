@@ -12,7 +12,7 @@ from services.chat.progress import stages
 from services.chat.store import ChatStore, Conversation, Turn
 
 if TYPE_CHECKING:
-    from core.agent.query.graph import QueryGraph
+    from core.agent import Agent
     from core.models import Answer, Chunk
     from core.storage.vector_store import VectorStore
     from services.auth.store import Identity
@@ -24,11 +24,11 @@ class ChatError(Exception):
 
 
 class ChatService:
-    def __init__(self, db: Database, graph_for: Callable[[str], QueryGraph], vectors: VectorStore):
+    def __init__(self, db: Database, agent_for: Callable[[str], Agent], vectors: VectorStore):
         self.db = db
-        self.graph_for = graph_for  # tenant -> its agent graph, whose every search sees that tenant only
+        self.agent_for = agent_for  # tenant -> its agent, whose every search sees that tenant only
         self.vectors = vectors  # the shared collection; passages are read through a view of one tenant
-        self._graphs: dict[str, QueryGraph] = {}
+        self._agents: dict[str, Agent] = {}
         self._lock = threading.Lock()
 
     def create(self, who: Identity, title: str) -> Conversation:
@@ -47,12 +47,12 @@ class ChatService:
                 if not ChatStore(conn, who.tenant_id, who.user_id).owns(conversation_id):
                     raise ChatError("no such conversation")
         started = time.perf_counter()
-        graph = self._graph(who.tenant_id)
+        agent = self._agent(who.tenant_id)
         if on_stage is None:
-            answer = graph.ask(question)  # outside any transaction: it can take minutes
+            answer = agent.ask(question)  # outside any transaction: it can take minutes
         else:
             with stages(on_stage):
-                answer = graph.ask(question)
+                answer = agent.ask(question)
         latency_ms = round((time.perf_counter() - started) * 1000)
         with self.db.transaction() as conn:
             chats = ChatStore(conn, who.tenant_id, who.user_id)
@@ -81,9 +81,9 @@ class ChatService:
             if not ChatStore(conn, who.tenant_id, who.user_id).delete(conversation_id):
                 raise ChatError("no such conversation")
 
-    def _graph(self, tenant_id: str) -> QueryGraph:
-        """One graph per tenant, built at its first question. The models and the reranker inside are shared."""
+    def _agent(self, tenant_id: str) -> Agent:
+        """One agent per tenant, built at its first question. The models and the reranker inside are shared."""
         with self._lock:
-            if tenant_id not in self._graphs:
-                self._graphs[tenant_id] = self.graph_for(tenant_id)
-            return self._graphs[tenant_id]
+            if tenant_id not in self._agents:
+                self._agents[tenant_id] = self.agent_for(tenant_id)
+            return self._agents[tenant_id]

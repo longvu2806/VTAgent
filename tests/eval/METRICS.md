@@ -22,7 +22,7 @@ are computed through RAGAS in `ragas_judge.py`.
 
 ## 1. The metric set
 
-16 metrics in 6 tiers. **Primary** metrics go into the ablation table (R0–R5);
+16 metrics in 6 tiers. **Primary** metrics go into the results table;
 **secondary** ones diagnose and cross-check.
 
 | # | Tier | Metric | Report name | Method | Role |
@@ -116,8 +116,8 @@ The chunks the search returned, in rank order. R0 shows them to the LLM as they 
 they are also its **contexts** (`contexts` in the record, labelled `[S1]`, `[S2]`, … in the
 prompt). R0 stores the top 5.
 
-From R1 on, the search returns child chunks (one Khoản each) and context assembly swaps
-them for their parent articles before the LLM reads them, in document order (SAD 6.7).
+With structured chunking, the search returns child chunks (one Khoản each) and context assembly swaps
+them for their parent articles before the LLM reads them, in document order.
 The record then keeps both:
 
 - `retrieved`: the child chunks by rank. The code retrieval metrics (§4.1–4.3) use these,

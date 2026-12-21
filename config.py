@@ -16,7 +16,7 @@ class Settings(BaseSettings):
     # Storage
     data_dir: Path = Path("data")
     qdrant_url: str | None = None  # unset: embedded Qdrant under data_dir/qdrant
-    collection: str = "vtagent_docs_r0"
+    collection: str = "vtagent_docs"
 
     # Models. model_server "ollama": Ollama's own API (the laptop). "openai": any OpenAI-compatible
     # server such as vLLM (the GPU server, deploy/runpod/), the LLM and the embedding model at
@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     llm_model: str = "qwen3.5:9b"
     llm_num_ctx: int = 8192  # Ollama only: its default context silently truncates prompts; vLLM sets it at start
     llm_temperature: float = 0.0  # without thinking
-    llm_thinking: bool = False  # the model reasons before it answers: slower, aimed at accuracy (SDD AD-10)
+    llm_thinking: bool = False  # the model reasons before it answers: slower, aimed at accuracy
     # Sampling with thinking, as the Qwen3.5 model card recommends for general tasks: greedy
     # decoding makes the thinking repeat until the timeout. presence_penalty: model server only.
     llm_thinking_temperature: float = 1.0
@@ -47,26 +47,25 @@ class Settings(BaseSettings):
     parse_workers: int = 4  # files parsed in parallel processes ahead of embedding (parsing is CPU-bound)
     embed_batch_size: int = 64  # chunks per embedding request (one request for a whole long law timed out)
 
-    # Chunking (SAD Table 6.5): "fixed" = R0, windows of chunk_size tokens per page;
-    # "structured" = R1, parent–child chunks along the document's outline: Chương / Điều /
-    # Khoản / Điểm, numbered or markdown headings (SAD 6.2)
+    # Chunking: "fixed" = windows of chunk_size tokens per page; "structured" = parent–child chunks
+    # along the document's outline: Chương / Điều / Khoản / Điểm, numbered or markdown headings
     chunking: Literal["fixed", "structured"] = "fixed"
     contextual_headers: bool = False  # R2: chunks embedded with document title and section (needs its own collection)
     chunk_size: int = 400  # tokens (fixed)
     chunk_overlap: int = 50  # tokens (fixed)
-    child_min_tokens: int = 80  # structured: smaller children merge with the next (SAD Table 6.3)
+    child_min_tokens: int = 80  # structured: smaller children merge with the next
     child_max_tokens: int = 400  # structured: larger children are split
     parent_max_tokens: int = 1200  # structured: longer articles are split into several parents
-    context_budget_tokens: int = 2500  # structured: evidence in the answer prompt (SAD Table 6.4)
+    context_budget_tokens: int = 2500  # structured: evidence in the answer prompt
 
-    # Retrieval (SAD 6.4–6.6). A sparse type needs its own collection (VTAGENT_COLLECTION).
+    # Retrieval. A sparse type needs its own collection (VTAGENT_COLLECTION).
     top_k: int = 5
     sparse: Literal["none", "bm25", "bge-m3"] = "none"  # hybrid search: R3 = bm25, R3′ = bge-m3
     normalize_numbers: bool = False  # bm25 only: "160 triệu" and "160.000.000" become one token
     bge_m3_precision: Literal["int8", "fp32"] = "int8"  # bge-m3 sparse model; int8 fits the RAM budget
     rerank: bool = False  # R4: cross-encoder reranks the candidates down to top_k
     reranker_repo: str = "onnx-community/bge-reranker-v2-m3-ONNX"
-    reranker_file: str = "onnx/model_int8.onnx"  # ONNX int8 on the CPU (SAD 6.6); onnx/model_fp16.onnx on a GPU
+    reranker_file: str = "onnx/model_int8.onnx"  # ONNX int8 on the CPU; onnx/model_fp16.onnx on a GPU
     rerank_device: Literal["cpu", "cuda"] = "cpu"  # cuda needs onnxruntime-gpu in place of onnxruntime
     rerank_threshold: float | None = None  # None: keep top_k; set after calibrating on the eval sets
 
@@ -77,7 +76,7 @@ class Settings(BaseSettings):
     critic_max_steps: int = 6  # of a plan
     critic_store: int = 30  # passages an answer is rewritten from after a plan, at most
 
-    # Analyst agent (SDD 6.4): reads whole documents or sweeps the archive when the question needs it. With the
+    # Analyst agent: reads whole documents or sweeps the archive when the question needs it. With the
     # critic on, it gathers what the first draft is written from.
     analyst: bool = False
     analyst_documents: int = 10  # listed for the model, which names those to read closely

@@ -1,9 +1,8 @@
 """Retrieval: question → ranked child chunks → the sources the LLM reads.
 
-R0 searches dense vectors and shows the hits as they are; R1 swaps hits for their parent
-articles; R3 adds sparse vectors (BM25 or bge-m3) fused with the dense ranking by RRF;
-R4 reranks the candidates with a cross-encoder. Reused by the Retriever agent in the
-multi-agent phase (SAD 5.x)."""
+The baseline searches dense vectors and shows the hits as they are; structured chunking swaps hits for
+their parent articles; hybrid search adds sparse vectors (BM25 or bge-m3) fused with the dense ranking by
+RRF; reranking rescores the candidates with a cross-encoder. The agents search through it."""
 
 from __future__ import annotations
 

@@ -5,7 +5,6 @@ import type { CitationOut, TurnStatus } from "./types";
 
 /** A node of an agent graph, as named in core/agent/. */
 export type StageNode =
-  | "coordinator_route"
   | "search"
   | "gather_evidence"
   | "sort"

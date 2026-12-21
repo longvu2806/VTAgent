@@ -2,7 +2,7 @@ import type { CitationOut } from "@/api/types";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { useUi } from "@/stores/ui";
 
-/** An inline citation: hover shows the passage, click opens it on the source sheet (FR-19, FR-20). */
+/** An inline citation: hover shows the passage, click opens it on the source sheet. */
 export function CitationChip({ citation, all }: { citation: CitationOut; all: CitationOut[] }) {
   const openSource = useUi((s) => s.openSource);
   const active = useUi(

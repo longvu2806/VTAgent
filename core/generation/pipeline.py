@@ -1,5 +1,5 @@
 """Single-pass RAG: retrieve once → prompt with [S#]-labelled sources → LLM → answer with
-citations. Runs every ablation config (R0 naive … R4); stays as the baseline next to the
+citations. Runs every retrieval configuration; stays as the baseline next to the
 multi-agent system."""
 
 from __future__ import annotations

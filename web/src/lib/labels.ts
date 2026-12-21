@@ -11,7 +11,6 @@ export const formatSize = (bytes: number) =>
 
 /** What the agents are doing, named after the nodes of their graphs (core/agent/). */
 const STAGE: Record<StageNode, string> = {
-  coordinator_route: "Đang hiểu câu hỏi",
   search: "Đang tìm trong kho tài liệu",
   gather_evidence: "Đang tìm bằng chứng",
   sort: "Đang xác định câu trả lời nằm ở đâu",

@@ -24,7 +24,7 @@ The same code runs in two places. Only the model server and a few settings diffe
 | For | One person or a small team, development, demos | A company: many users at once, kept running |
 | Machine | A laptop or desktop, 32 GB RAM recommended, no GPU needed | Linux with an NVIDIA GPU of 24 GB or more |
 | Models served by | Ollama (`qwen3.5:9b`, `bge-m3`) | vLLM (`Qwen3.6-27B` FP8 on 48 GB, `Qwen3.5-9B` on 24 GB; `bge-m3`) |
-| How to run | Python, or Docker Compose with Ollama on the host | Docker Compose with the GPU file |
+| How to run | Python, or Docker Compose with Ollama on the host | Docker Compose with the GPU file, or the RunPod scripts |
 
 ---
 
@@ -77,7 +77,6 @@ core/
     vector_store.py       Qdrant collection; every search is filtered by tenant
     registry.py           documents indexed by the CLI (SQLite)
   agent/                  LangGraph agents: graph.py · state.py · steps.py · prompts.py
-    query/                routes a question to the configured agent
     analyst/              detail · read a few documents closely · sweep the archive
     critic/               draft → check → pass, narrow, or plan new searches → rewrite
 services/
@@ -160,8 +159,8 @@ Each retrieval step is switched on in `.env`, one on top of the other:
 
 ## Agents
 
-`VTAGENT_CRITIC` and `VTAGENT_ANALYST` choose the graph. `core/agent/query/graph.py` routes each question
-to that graph.
+`VTAGENT_CRITIC` and `VTAGENT_ANALYST` choose what answers: `build_agent` in `core/agent_factory.py` builds it,
+and every entry point calls its `ask`.
 
 | Settings | What answers |
 |---|---|
@@ -410,26 +409,39 @@ To shorten the commands, put `COMPOSE_FILE=docker-compose.yml:docker-compose.gpu
 | Back up | `docker compose exec postgres pg_dump -U vtagent vtagent > vtagent.sql`, plus the volumes `blobs` (original files) and `qdrant_storage` (the index, which can also be rebuilt from the files) |
 | Stop / start | `docker compose stop` / `docker compose start` (the data stays in the volumes) |
 
-### Without Docker
+### On RunPod (no Docker)
 
-Some hosts cannot run Docker. A RunPod pod, for example, is itself a container. There, `deploy/runpod/setup.sh`
-installs vLLM and Qdrant, and `deploy/runpod/start.sh` starts them as processes on 127.0.0.1:
-- Qdrant on port 6333.
-- The answer model on port 8000.
-- bge-m3 on port 8002.
+A RunPod pod is itself a container, so it cannot run Docker. The scripts in `deploy/runpod/` run the same servers
+as processes instead. They share one configuration, `config.sh`:
+- the full system's settings;
+- the answer model, picked by GPU memory.
 
-The CLI and the evaluations need nothing more (see [Benchmark on a rented GPU](#benchmark-on-a-rented-gpu-runpod)).
-For the service, also install PostgreSQL. Then run `main_api.py serve` and `main_worker.py` with these
-settings:
+1. **Create the pod:**
+   - A 48 GB GPU (RTX A6000, L40S) for Qwen3.6-27B, or a 24 GB one (RTX A5000, RTX 4090) for Qwen3.5-9B.
+   - A PyTorch template with Python 3.11+ and a CUDA 12.8+ driver.
+   - A network volume at `/workspace`: about 120 GB for the 27B, or 60 GB for the 9B.
+   - Add **8080** to *Expose HTTP Ports*.
+2. **On the pod:**
 
-```bash
-VTAGENT_MODEL_SERVER=openai
-VTAGENT_LLM_BASE_URL=http://127.0.0.1:8000/v1
-VTAGENT_EMBEDDING_BASE_URL=http://127.0.0.1:8002/v1
-VTAGENT_LLM_MODEL=Qwen/Qwen3.5-9B
-VTAGENT_EMBEDDING_MODEL=BAAI/bge-m3
-VTAGENT_RERANK_DEVICE=cuda
-```
+   ```bash
+   cd /workspace && git clone https://github.com/longvu2806/VTAgent.git && cd VTAgent
+   bash deploy/runpod/setup.sh                                                   # once, ~20–40 min
+   ADMIN_EMAIL=you@example.vn ORG_NAME="Vĩnh Tâm" bash deploy/runpod/serve.sh    # asks for the admin's password
+   ```
+
+3. **Open** `https://<pod id>-8080.proxy.runpod.net`; `serve.sh` prints the address. Sign in, upload documents and ask.
+
+What `serve.sh` does:
+- Installs and starts PostgreSQL, with its data and a generated password on the volume.
+- Starts Qdrant and the two vLLM servers.
+- Builds the web UI.
+- Starts the API and the worker.
+
+Running it again restarts the API and the worker on the current code. `serve.sh stop` stops them. Logs are in
+`/workspace/logs/`.
+
+The address is public. People get in only with an account, and signing up stays closed unless `ALLOW_SIGNUP=true`.
+Upload only documents that may leave the company.
 
 ---
 
@@ -451,18 +463,16 @@ specified in [tests/eval/METRICS.md](tests/eval/METRICS.md).
 
 ```bash
 # Phase 1: answer every question (needs Ollama and Qdrant). Rerun the same command to resume.
-python -m tests.eval.generate data/archive/datasets/dev/2026-11-24_ordinary_dev_99q.csv --name r4_dev --limit 10
+python -m tests.eval.generate benchmark/final_150.csv --name trial --limit 10
 
 # Phase 2: score and write report_<time>.md and scores_<time>.csv
-python -m tests.eval.score data/eval_runs/r4_dev --skip ragas            # code metrics: free, offline
-python -m tests.eval.score data/eval_runs/r4_dev                         # + RAGAS with an LLM judge
+python -m tests.eval.score data/eval_runs/trial --skip ragas            # code metrics: free, offline
+python -m tests.eval.score data/eval_runs/trial                          # + RAGAS with an LLM judge
 ```
 
-- **Datasets:** `data/README.md` maps them. The final benchmark is `data/benchmark/final_150.csv` (150 questions
-  drawn from the unused test sets; see `data/benchmark/README.md`); older sets are under `data/archive/datasets/`.
-  Each dataset is a CSV whose columns are documented in `tests/eval/dataset.py`. The documents
-  named in its `doc` column are ingested before the first question. The test sets stay unused until the
-  configuration is final.
+- **Datasets:** the benchmark is `benchmark/final_150.csv` (see [Benchmark](#benchmark)). A dataset is a CSV
+  whose columns are documented in `tests/eval/dataset.py`; the documents named in its `doc` column are ingested
+  before the first question.
 - **Run output:** `data/eval_runs/<name>/` holds the answers, citations, the passages as the model read them
   (`S1`…), the retrieved chunks (`hit_1`…), latency per stage and token counts. Each run records its
   effective settings, so one run never mixes two configurations.
@@ -472,24 +482,36 @@ python -m tests.eval.score data/eval_runs/r4_dev                         # + RAG
   - Choose the judge model in `tests/eval/score.toml`.
   - Verdicts are cached in the run directory, so scoring again is free.
 
-## Benchmark on a rented GPU (RunPod)
+## Benchmark
 
-Benchmarks run on a rented RTX A5000 (24 GB), standing in for a company's own server, through vLLM
-(`VTAGENT_MODEL_SERVER=openai`). Only public evaluation documents go to the pod. A pod is itself a
-container and usually cannot run Docker, so `deploy/runpod/` starts the same servers as processes.
+`benchmark/` holds the benchmark: 150 questions from easy to hard, and the 60 public and synthetic documents they
+are asked against. See [benchmark/README.md](benchmark/README.md).
 
-1. Create a pod with the RTX A5000, a PyTorch template with Python 3.11+ and a CUDA 12.8+ driver. Attach a
-   network volume of about 60 GB at `/workspace`.
-2. Clone the repository into `/workspace`, then copy `data/benchmark/`, `data/corpus/` and `data/archive/datasets/`
-   from your computer. They are not in git.
-3. On the pod:
+On a GPU pod set up as in [On RunPod](#on-runpod-no-docker), one command runs it:
 
-   ```bash
-   bash deploy/runpod/setup.sh          # once: vLLM, VTAgent, Qdrant, models (~15–20 min)
-   bash deploy/runpod/start.sh          # Qdrant + vLLM (answer model) + vLLM (bge-m3)
-   bash deploy/runpod/bench.sh          # the runs, then /workspace/results.tgz
-   ```
+```bash
+bash deploy/runpod/bench.sh --limit 3     # trial: 3 questions per arm
+bash deploy/runpod/bench.sh               # all 150
+```
 
-   To use another model, run `LLM_MODEL=<hf id> bash deploy/runpod/start.sh`. A 27B model needs a
-   pre-quantized checkpoint to fit in 24 GB. Logs are in `/workspace/logs/`.
-4. Download `results.tgz`, unpack it into `data/`, **stop the pod**, then score each run on your computer.
+The command runs these steps:
+1. Starts the model servers.
+2. Indexes the 60 documents into a collection of its own.
+3. Answers every question twice, with plain RAG and with the full system (critic + Analyst). Both use the same
+   retrieval settings, and the arms run one after the other so their latencies compare.
+4. Writes `/workspace/results.tgz`.
+
+A run resumes where it stopped.
+
+Then, on your own computer:
+1. Unpack `results.tgz` into `data/`.
+2. **Stop the pod.**
+3. Score each run: `python -m tests.eval.score data/eval_runs/final_150_<model>_final`. The judge key goes in
+   `.env`.
+
+The same evaluation runs on a personal computer with Ollama:
+
+```bash
+python main.py ingest (Get-ChildItem benchmark\docs\*\*).FullName
+python -m tests.eval.generate benchmark/final_150.csv --name final_150_local
+```

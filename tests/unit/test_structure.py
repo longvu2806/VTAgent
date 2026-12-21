@@ -1,4 +1,4 @@
-"""Title and number read from a document's opening lines (SDD 5.4); layouts as the parsers emit them."""
+"""Title and number read from a document's opening lines; layouts as the parsers emit them."""
 
 from core.ingestion.metadata import document_label, extract_metadata
 from core.models import PageText

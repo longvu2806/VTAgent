@@ -1,4 +1,4 @@
-"""Answer prompt with [S#]-labelled sources, and mapping labels back to chunks (SAD 6.7–6.8)."""
+"""Answer prompt with [S#]-labelled sources, and mapping labels back to chunks."""
 
 import re
 from collections.abc import Mapping
@@ -58,7 +58,7 @@ def build_messages(question: str, sources: list[RetrievedChunk],
 
 def extract_citations(answer: str, sources: list[RetrievedChunk]) -> list[Citation]:
     """Sources cited in ``answer``, in order of first appearance.
-    Labels that match no source are dropped (SAD Table 5.10)."""
+    Labels that match no source are dropped."""
     numbers: list[int] = []
     for group in _LABEL_GROUP.finditer(answer):
         for label in group.group(1).split(","):
@@ -75,8 +75,8 @@ def replace_citations(answer: str, names: Mapping[str, str]) -> str:
 
 
 def source_name(chunk: Chunk) -> str:
-    """'contract.pdf · Điều 5. Phạt vi phạm › Khoản 1 · page 6' (SAD 6.7); from R2 the document's
-    title and number replace the file name (SDD 6.7)."""
+    """'contract.pdf · Điều 5. Phạt vi phạm › Khoản 1 · page 6'; with contextual headers the
+    document's title and number replace the file name."""
     page = None if chunk.page is None else f"page {chunk.page}"
     document = document_label(chunk.title, chunk.doc_number) or chunk.source
     return " · ".join(part for part in (document, chunk.section, page) if part)

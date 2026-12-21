@@ -1,6 +1,6 @@
 """Eval phase 1 — run the pipeline over a dataset and save every answer with its timings.
 
-    python -m tests.eval.generate data/test/luat_gtdb_2008_eval100.csv [--name r0] [--limit 5]
+    python -m tests.eval.generate data/archive/datasets/early/2026-10-07_gtdb2008_eval_100q.csv [--name baseline] [--limit 5]
 
 Each answer is appended to records_<stamp>.jsonl as soon as it is ready, so an
 interrupted run resumes where it stopped and failed questions are retried.
@@ -19,7 +19,7 @@ from pathlib import Path
 from rich.progress import Progress
 
 from config import JUDGE_SETTINGS, SERVICE_SETTINGS, settings
-from core.agent_factory import build_ingestor, build_query_graph, build_registry
+from core.agent_factory import build_agent, build_ingestor, build_registry
 from core.models import Answer, RetrievedChunk
 from observability import console, log, setup_logging
 from tests.eval.dataset import Dataset, EvalItem, load_dataset
@@ -45,7 +45,7 @@ def main() -> None:
     records, results = run_dir / meta["records"], run_dir / meta["results"]
     log.info("records → %s", records)
     log.info("results → %s", results)
-    run(dataset.items[: args.limit], build_query_graph().ask, records, results)
+    run(dataset.items[: args.limit], build_agent().ask, records, results)
     console.print(f"[green]done[/]\n  records → {records}\n  results → {results}")
 
 

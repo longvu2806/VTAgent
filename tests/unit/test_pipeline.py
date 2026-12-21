@@ -167,8 +167,8 @@ def test_reingesting_same_file_skips_embedding(tmp_path, word_tokenizer, embedde
 
 
 def test_same_file_is_indexed_again_for_another_collection(tmp_path, word_tokenizer, embedder, client, contract):
-    _ingestor(tmp_path, word_tokenizer, embedder, client, "r0").ingest(contract)
-    _ingestor(tmp_path, word_tokenizer, embedder, client, "r1").ingest(contract)
+    _ingestor(tmp_path, word_tokenizer, embedder, client, "fixed").ingest(contract)
+    _ingestor(tmp_path, word_tokenizer, embedder, client, "structured").ingest(contract)
 
     assert embedder.document_calls == 2
 
@@ -177,9 +177,9 @@ def _hybrid(tmp_path, tokenizer, embedder, client, contract, llm, score):
     """Ingest with BM25 sparse vectors, then a pipeline with hybrid search and reranking (R4)."""
     bm25 = BM25Encoder(k1=1.2, b=0.75, avg_len=10)
     Ingestor(tmp_path / "files", partial(split_pages_fixed, tokenizer=tokenizer, chunk_size=400, overlap=50),
-             embedder, VectorStore(client, "r3", sparse_idf=True), DocumentRegistry(tmp_path / "db.sqlite", "r3"),
+             embedder, VectorStore(client, "hybrid", sparse_idf=True), DocumentRegistry(tmp_path / "db.sqlite", "hybrid"),
              sparse_encoder=bm25).ingest(contract)
-    retriever = Retriever(embedder, VectorStore(client, "r3", sparse_idf=True), top_k=5, sparse_encoder=bm25,
+    retriever = Retriever(embedder, VectorStore(client, "hybrid", sparse_idf=True), top_k=5, sparse_encoder=bm25,
                           rerank=Reranker(score, keep=5, threshold=0.5), candidates=40)
     return RAGPipeline(retriever, llm)
 
@@ -306,10 +306,10 @@ def test_contextual_headers_are_embedded_while_the_chunk_text_stays_verbatim(tmp
     chunker = partial(split_structured, tokenizer=word_tokenizer, child_min=1, child_max=400, parent_max=1200,
                       fallback_max=300)
     header = partial(context_header, count_tokens=lambda t: len(t.split()), max_tokens=40)
-    Ingestor(tmp_path / "files", chunker, embedder, VectorStore(client, "r2", contextual_headers=True),
-             DocumentRegistry(tmp_path / "db.sqlite", "r2"), context_header=header).ingest(path)
+    Ingestor(tmp_path / "files", chunker, embedder, VectorStore(client, "headers", contextual_headers=True),
+             DocumentRegistry(tmp_path / "db.sqlite", "headers"), context_header=header).ingest(path)
 
-    [clause] = [h.chunk for h in VectorStore(client, "r2", contextual_headers=True).search(embedder.embed_query("q"), 5)
+    [clause] = [h.chunk for h in VectorStore(client, "headers", contextual_headers=True).search(embedder.embed_query("q"), 5)
                 if h.chunk.section.startswith("Điều 2")]
     assert clause.header == "[Luật đầu tư (24/2026/QH16) › Điều 2. Điều khoản thi hành › Khoản 1]"
     assert (clause.title, clause.doc_number) == ("Luật đầu tư", "24/2026/QH16")

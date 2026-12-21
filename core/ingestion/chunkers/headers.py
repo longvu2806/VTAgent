@@ -1,4 +1,4 @@
-"""R2 contextual headers: the document's title and a chunk's heading path, embedded with the chunk (SDD 5.5)."""
+"""Contextual headers: the document's title and a chunk's heading path, embedded with the chunk."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ _SECTION_NUMBER = re.compile(r"(?:(?:phần|chương|tiểu mục|mục|điều|
 
 def context_header(title: str, number: str, section: str, count_tokens: Callable[[str], int],
                    max_tokens: int) -> str:
-    """R2 contextual header, embedded with the chunk (SDD 5.5):
+    """Contextual header, embedded with the chunk:
     "[Luật đầu tư (24/2026/QH16) › Chương I. Quy định chung › Điều 2. Điều khoản thi hành › Khoản 1]".
     Over ``max_tokens`` the longest of the document title and the section names loses its last
     word, in turn, so each keeps its first words; the document number and the heading numbers

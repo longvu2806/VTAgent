@@ -1,4 +1,4 @@
-"""Turn PDF / DOCX files into page texts. Text-layer documents only (SAD 3.5)."""
+"""Turn PDF / DOCX files into page texts. Text-layer documents only."""
 
 import io
 import re

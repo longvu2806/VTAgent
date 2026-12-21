@@ -1,4 +1,4 @@
-"""The Analyst's tools that need no model (SDD 6.4): the archive's catalogue, and reading documents."""
+"""The Analyst's tools that need no model: the archive's catalogue, and reading documents."""
 
 from __future__ import annotations
 

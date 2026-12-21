@@ -1,4 +1,4 @@
-"""Sparse vectors for hybrid search (SAD 6.4): keyword weights that catch the numbers and codes
+"""Sparse vectors for hybrid search: keyword weights that catch the numbers and codes
 dense vectors blur ("160.000.000 đồng", "67/2025/QH15", "Điều 16").
 
 Two encoders with the same interface, chosen by configuration:
@@ -29,7 +29,7 @@ class SparseEncoder(Protocol):
 
 # --- BM25 (R3) ---------------------------------------------------------------------------------
 
-TOKEN = re.compile(r"\d+(?:[.,]\d+)*%?|\w+(?:[-/]\w+)*", re.UNICODE)  # SAD 6.4
+TOKEN = re.compile(r"\d+(?:[.,]\d+)*%?|\w+(?:[-/]\w+)*", re.UNICODE)
 _MARKDOWN = re.compile(r"[*_#]")  # emitted by the PDF parser; "_" would glue onto words
 
 

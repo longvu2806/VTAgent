@@ -14,14 +14,14 @@ class PageText:
 @dataclass(frozen=True)
 class Chunk:
     chunk_id: str
-    version_id: str  # the indexed file: the first 32 hex digits of its SHA-256 (SDD 4.6)
+    version_id: str  # the indexed file: the first 32 hex digits of its SHA-256
     source: str  # original file name, shown in citations
     page: int | None
     index: int  # position of the chunk within its document
     text: str
     section: str = ""  # heading path in the document's outline, e.g. "Chương II › Điều 8. … › Khoản 8" (R1+)
     parent_id: str | None = None  # children of one parent share it (R1+)
-    parent_text: str = ""  # the parent's text, stored with each child (SAD 7.x)
+    parent_text: str = ""  # the parent's text, stored with each child
     document_id: str = ""  # the document the version belongs to; one version per document here
     title: str = ""  # the document's title, read from its opening (R2+)
     doc_number: str = ""  # the document's number, e.g. "389/2026/NĐ-CP" (R2+)
@@ -32,7 +32,7 @@ class Chunk:
 
 @dataclass(frozen=True)
 class SparseVector:
-    """Term weights for keyword matching (hybrid search, SAD 6.4)."""
+    """Term weights for keyword matching (hybrid search)."""
 
     indices: list[int]  # term ids: hashed tokens (BM25) or tokenizer ids (bge-m3)
     values: list[float]

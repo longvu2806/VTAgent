@@ -25,16 +25,16 @@ Handle before further chunking work (R2+).
   - 1–2 few-shot examples of applying an article to a case;
   - try thinking mode again (Ollama 0.40.4 prefill is ~3.5× faster; costs ~30–40 s/question).
 - Constraint: unanswerable questions must stay refused (refusal_accuracy 20/20). Measure
-  false_refusal_rate and refusal_accuracy together. Not part of the R0–R5 ablation: report it
-  as a separate variant (e.g. R1-p2).
+  false_refusal_rate and refusal_accuracy together. Report it as a separate
+  variant, not as a retrieval step.
 
 ## 2. The context misses information the documents do have
 
-- #10: top-5 holds two clauses of Điều 61 but not Điều 59 (class D). #3 (R0): Điều 31.1
+- #10: top-5 holds two clauses of Điều 61 but not Điều 59 (class D). #3 (baseline): Điều 31.1
   says "follow khoản 3 Điều 30", which one retrieval pass does not follow.
 - Cheap fixes: expand references by regex ("khoản X Điều Y" → fetch that chunk, no LLM
-  call); retrieve more children (e.g. top-10) and assemble at most 5 articles; reranker (R4).
-- Full fix = agent / R5 (SAD): query decomposition by the Coordinator (B1), verify_claims +
+  call); retrieve more children (e.g. top-10) and assemble at most 5 articles; reranker.
+- Full fix = an agent: query decomposition by the Coordinator (B1), verify_claims +
   gap_queries for a second retrieval round (max 2 rounds).
 
 ## 3. The question depends on facts the user did not give
@@ -50,6 +50,6 @@ Handle before further chunking work (R2+).
   split into cases by the thresholds in the sources, answer each, then ask for the missing
   facts". Add ~10 underspecified questions with case-split reference answers to the eval set.
 - Multi-turn, with LangGraph: Reasoner returns an optional `follow_up_question`; short-term
-  memory keeps 2–3 turns (SAD 5.7); the Coordinator rewrites "15 tuổi" + previous question
-  into one query (B1). Not in the SAD (its intents have no "clarify"): record as an extension.
+  memory keeps 2–3 turns; the Coordinator rewrites "15 tuổi" + previous question
+  into one query (B1). Record as an extension.
 

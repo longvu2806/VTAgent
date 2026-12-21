@@ -1,4 +1,4 @@
-"""What the model decides for the Analyst, as schemas it must fill (SDD 6.4, 10.2), and their prompts."""
+"""What the model decides for the Analyst, as schemas it must fill, and their prompts."""
 
 from typing import Literal
 

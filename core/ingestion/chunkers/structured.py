@@ -1,4 +1,4 @@
-"""R1 chunking: parent–child chunks along the document's outline (SAD 6.2): Phần / Chương / Điều / Khoản / Điểm in
+"""Structured chunking: parent–child chunks along the document's outline: Phần / Chương / Điều / Khoản / Điểm in
 legal texts, and the numbered or markdown headings of any other document."""
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ class _Block:
     path: list[str]
 
 
-# Structure patterns of SAD Table 6.2, matched on a line stripped of markdown and lower-cased.
+# Structure patterns, matched on a line stripped of markdown and lower-cased.
 # Widened for contracts: "ĐIỀU 5:", "Điều 5 – …", "**Điều 88** . **…**", clauses "5.1.", points "a.".
 _ARTICLE = re.compile(r"(?:điều\s+\d+[a-z]?|phụ lục(?:\s+(?:số\s+)?[\divxlc]+)?)\s*(?:[.:–-](?!\d)|$)")
 _DIVISION = re.compile(r"(phần|chương|tiểu mục|mục)\s+(?:thứ\s+\w+|[ivxlc]+|\d+)\b")
@@ -66,7 +66,7 @@ _SPACE = re.compile(r"\s*")
 
 def split_structured(pages: list[PageText], tokenizer: Tokenizer, child_min: int, child_max: int,
                      parent_max: int, fallback_max: int) -> list[Piece]:
-    """R1 parent–child chunks (SAD 6.2), for any document with an outline.
+    """Parent–child chunks, for any document with an outline.
 
     Pages are joined first, so a section may run across pages; each child cites the page it
     starts on. The outline is read from the headings (see ``_Doc.headings``); each leaf
@@ -76,13 +76,13 @@ def split_structured(pages: list[PageText], tokenizer: Tokenizer, child_min: int
     Children under ``child_min`` tokens merge with the next one;
     children over ``child_max`` are split at Điểm, then paragraph, then sentence boundaries
     (one sentence overlap). A section over ``parent_max`` tokens is cut into consecutive,
-    non-overlapping groups of its children, each group a parent — SAD says a window around
-    the child; fixed groups never repeat text, so parents dedupe cleanly. Text before the
+    non-overlapping groups of its children, each group a parent rather than a window around
+    the child: fixed groups never repeat text, so parents dedupe cleanly. Text before the
     first heading (parties, preamble) is one more block. A chunk's section is its heading
     path, e.g. "Chương II › Điều 8. … › Khoản 3" or "2. Kết quả › 2.1 Doanh thu › 3".
 
     Without any heading the document is split at paragraphs and sentences into chunks of
-    ``fallback_max`` tokens, without parents (SAD 6.2 fallback; one sentence overlap
+    ``fallback_max`` tokens, without parents (one sentence overlap
     instead of 50 tokens)."""
     doc = _Doc(pages, tokenizer)
     blocks = doc.blocks()
@@ -120,7 +120,7 @@ class _Doc:
 
     def _quoted_lines(self) -> set[int]:
         """Starts of the lines inside a multi-line “…” block: text an amending law quotes from
-        another document, which opens no Điều, Khoản or Điểm of this one (SDD 5.4, FR-12).
+        another document, which opens no Điều, Khoản or Điểm of this one.
         A block that never closes, or runs into the next opening quote, quotes one line only."""
         quoted, i = set(), 0
         while i < len(self.lines):

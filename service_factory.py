@@ -8,7 +8,7 @@ from functools import partial
 
 from config import Settings
 from config import settings as default_settings
-from core.agent_factory import build_ingestor, build_query_graph, vector_store
+from core.agent_factory import build_agent, build_ingestor, vector_store
 from services.auth.google import GoogleOAuth
 from services.auth.service import AuthService
 from services.chat.service import ChatService
@@ -39,7 +39,7 @@ def build_services(s: Settings = default_settings) -> Services:
         db=db,
         auth=AuthService(db, timedelta(hours=s.session_ttl_hours), s.allow_signup),
         documents=DocumentService(db, LocalBlobStore(s.blob_root), vectors, s.max_upload_mb * 2**20),
-        chat=ChatService(db, partial(build_query_graph, s), vectors),
+        chat=ChatService(db, partial(build_agent, s), vectors),
         google=google,
         secure_cookies=s.public_base_url.startswith("https://"),
     )

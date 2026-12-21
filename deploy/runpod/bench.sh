@@ -1,56 +1,54 @@
 #!/usr/bin/env bash
-# Benchmark the answer model without and with thinking, R4 configuration, through the vLLM
-# servers of start.sh. Extra arguments go to tests.eval.generate; a run resumes where it
-# stopped, so a trial with --limit 3 counts towards the full run.
+# The benchmark in one command. It runs these steps:
+#   1. Starts the model servers (start.sh).
+#   2. Indexes the 60 documents of benchmark/docs/.
+#   3. Answers benchmark/final_150.csv twice: with plain RAG, and with the full system (critic + Analyst). Both use
+#      the same retrieval settings (config.sh).
+#   4. Packs the runs into $WORKSPACE/results.tgz, to score on your own computer.
+# Run setup.sh once first. A run resumes where it stopped, so a trial with --limit counts towards the full run.
 #
-#   bash deploy/runpod/bench.sh --limit 3     # trial: 3 questions each
-#   bash deploy/runpod/bench.sh               # all questions, then results.tgz to download
-#   HEADERS=true MODES=false PREFIX=a5000_9b_r2 bash deploy/runpod/bench.sh   # R4 + R2 headers, no thinking
-#   CORPUS='data/corpus/*/docs/*' DATASET=data/corpus/dev_all.csv ... bash deploy/runpod/bench.sh
+#   bash deploy/runpod/bench.sh --limit 3        # trial: 3 questions per arm
+#   bash deploy/runpod/bench.sh                  # all 150 questions
+#   ARMS=final bash deploy/runpod/bench.sh       # one arm only
+#   DATASET=other.csv DOCS=other_docs/ bash deploy/runpod/bench.sh
+#
+# Arms run one after the other, alone on the GPU, so their latencies can be compared. On a 48 GB card the full
+# system takes about one to two minutes a question.
 set -euo pipefail
-
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
-W="${WORKSPACE:-/workspace}"
-DATASET="${DATASET:-data/test/luat_gtdb_2008_eval100.csv}"
-PREFIX="${PREFIX:-a5000_9b}"
-HEADERS="${HEADERS:-false}"  # R2 contextual headers; built into their own collection
-MODES="${MODES:-false true}"  # thinking off, then on
-export HF_HOME="$W/hf"
+# shellcheck source=deploy/runpod/config.sh
+source "$REPO/deploy/runpod/config.sh"
 cd "$REPO"
+DATASET="${DATASET:-benchmark/final_150.csv}"
+DOCS="${DOCS:-benchmark/docs}"
+ARMS="${ARMS:-rag final}"
+MODEL_TAG="$(basename "$LLM_MODEL" | tr 'A-Z.' 'a-z_')"   # Qwen/Qwen3.6-27B → qwen3_6-27b
+PREFIX="${PREFIX:-$(basename "$DATASET" .csv)_$MODEL_TAG}"  # final_150_qwen3_6-27b
 
-if [ ! -f "$DATASET" ]; then
-  echo "$DATASET not found: copy data/test/ from the laptop first (data/ is not in git)"; exit 1
-fi
+export HF_HUB_OFFLINE=1
+export VTAGENT_COLLECTION="${COLLECTION:-vtagent_bench}"  # apart from the service's documents
+export VTAGENT_DATA_DIR="$W/bench"                        # its document registry and copies of the files
 
-# R4 (SAD Table 6.5) with prompt v2, models served by vLLM, reranker on the GPU.
-export VTAGENT_MODEL_SERVER=openai
-export VTAGENT_LLM_MODEL="${LLM_MODEL:-Qwen/Qwen3.5-9B}"
-export VTAGENT_EMBEDDING_MODEL=BAAI/bge-m3
-export VTAGENT_QDRANT_URL=http://127.0.0.1:6333
-if [ "$HEADERS" = true ]; then DEFAULT_COLLECTION=vtagent_docs_r3_headers; else DEFAULT_COLLECTION=vtagent_docs_r3; fi
-export VTAGENT_COLLECTION="${COLLECTION:-$DEFAULT_COLLECTION}"
-export VTAGENT_CONTEXTUAL_HEADERS="$HEADERS"
-export VTAGENT_CHUNKING=structured
-export VTAGENT_SPARSE=bm25
-export VTAGENT_RERANK=true
-export VTAGENT_RERANK_DEVICE=cuda
-export VTAGENT_RERANKER_FILE=onnx/model_fp16.onnx
-export VTAGENT_PROMPT=v2
+bash "$REPO/deploy/runpod/start.sh"
 
-# CORPUS (a glob): index the whole corpus first, so questions are asked against every
-# document a user's collection would hold, not only the ones the dataset names.
-if [ -n "${CORPUS:-}" ]; then
-  # shellcheck disable=SC2086  # the glob must expand
-  "$W/venv-app/bin/python" main.py ingest $CORPUS
-fi
+# Every document a user's collection would hold, not only the ones the questions name. Files already indexed are
+# skipped.
+find "$DOCS" -type f \( -name '*.pdf' -o -name '*.docx' \) -print0 | xargs -0 "$PY" main.py ingest
 
 runs=()
-for thinking in $MODES; do
-  name="$PREFIX"
-  if [ "$thinking" = true ]; then name="${PREFIX}_think"; fi
-  VTAGENT_LLM_THINKING=$thinking "$W/venv-app/bin/python" -m tests.eval.generate "$DATASET" --name "$name" "$@"
+for arm in $ARMS; do
+  case "$arm" in
+    rag)   critic=false analyst=false ;;
+    final) critic=true analyst=true ;;
+    *) echo "unknown arm $arm (rag or final)"; exit 1 ;;
+  esac
+  name="${PREFIX}_$arm"
+  echo "== $name"
+  VTAGENT_CRITIC=$critic VTAGENT_ANALYST=$analyst \
+    "$PY" -m tests.eval.generate "$DATASET" --name "$name" "$@" 2>&1 | tee -a "$W/logs/$name.log"
   runs+=("eval_runs/$name")
 done
 
-tar -czf "$W/results.tgz" -C data "${runs[@]}"
-echo "results: $W/results.tgz (download it, then score on the laptop)"
+tar -czf "$W/results.tgz" -C "$VTAGENT_DATA_DIR" "${runs[@]}"
+echo "results: $W/results.tgz"
+echo "on your computer: unpack it into data/, stop the pod, then  python -m tests.eval.score data/eval_runs/<run name>"
