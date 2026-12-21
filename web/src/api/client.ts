@@ -1,6 +1,6 @@
 // REST client and TanStack Query hooks for the VTAgent API (/api/v1). The session is an HttpOnly cookie the
 // browser sends by itself.
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   ConversationDetail,
   ConversationOut,
@@ -97,15 +97,20 @@ export function useSignOut() {
   });
 }
 
+/** Everything shown now belongs to ``me``'s organisation. Not ``clear()``: a list still on screen keeps the data it
+ *  holds and is not asked again, so the sidebar showed the old organisation's conversations. Resetting makes every
+ *  query start over, and the ones on screen load again. */
+export async function showOrganisation(client: QueryClient, me: Me) {
+  client.setQueryData(["me"], me);
+  await client.resetQueries({ predicate: (query) => query.queryKey[0] !== "me" });
+}
+
 /** Another organisation the user belongs to: everything shown changes with it. */
 export function useSwitchTenant() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (tenantId: string) => api<Me>("/auth/tenant", { method: "POST", body: JSON.stringify({ tenant_id: tenantId }) }),
-    onSuccess: (me) => {
-      client.clear();
-      client.setQueryData(["me"], me);
-    },
+    onSuccess: (me) => showOrganisation(client, me),
   });
 }
 
