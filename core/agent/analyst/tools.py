@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from core.ingestion.metadata import document_label
 from core.models import Chunk, RetrievedChunk
-from core.structure import document_label
 
 
 def catalogue(first_chunks: list[Chunk]) -> str:

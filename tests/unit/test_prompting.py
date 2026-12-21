@@ -1,5 +1,5 @@
+from core.generation.prompting import NOT_FOUND, SYSTEM_PROMPTS, build_messages, extract_citations, replace_citations
 from core.models import Chunk, RetrievedChunk
-from core.prompting import NOT_FOUND, SYSTEM_PROMPTS, build_messages, extract_citations, replace_citations
 
 
 def _source(i: int, page: int | None = None) -> RetrievedChunk:

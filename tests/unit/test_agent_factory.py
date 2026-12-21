@@ -4,7 +4,7 @@ import pytest
 
 from config import Settings
 from core import agent_factory
-from core.sparse import BgeM3SparseEncoder, BM25Encoder
+from core.retrieval.sparse import BgeM3SparseEncoder, BM25Encoder
 
 
 def _settings(**values):

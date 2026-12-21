@@ -6,8 +6,8 @@ from __future__ import annotations
 import re
 
 from core.agent.critic.prompts import REWRITE_NOTE, Step
+from core.generation.prompting import replace_citations, source_name
 from core.models import Answer, RetrievedChunk
-from core.prompting import replace_citations, source_name
 
 STEP_REF = re.compile(r"#(E\d+)", re.IGNORECASE)
 NO_PASSAGES = "(no passages found)"

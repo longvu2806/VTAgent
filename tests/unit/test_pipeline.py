@@ -12,16 +12,19 @@ from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_core.outputs import ChatGenerationChunk
 from qdrant_client import QdrantClient
 
-from core.chunking import context_header, split_pages_fixed, split_structured
-from core.context import assemble
-from core.ingestion import Ingestor
+from core.generation.pipeline import RAGPipeline
+from core.generation.prompting import NOT_FOUND
+from core.ingestion.chunkers.fixed import split_pages_fixed
+from core.ingestion.chunkers.headers import context_header
+from core.ingestion.chunkers.structured import split_structured
+from core.ingestion.ingestor import Ingestor
 from core.models import Chunk, RetrievedChunk
-from core.pipeline import RAGPipeline
-from core.prompting import NOT_FOUND
-from core.rerank import Reranker
-from core.retrieval import Retrieval, Retriever
-from core.sparse import BM25Encoder
-from core.stores import DocumentRegistry, VectorStore
+from core.retrieval.context import assemble
+from core.retrieval.rerank import Reranker
+from core.retrieval.retriever import Retrieval, Retriever
+from core.retrieval.sparse import BM25Encoder
+from core.storage.registry import DocumentRegistry
+from core.storage.vector_store import VectorStore
 
 
 class OllamaLikeChatModel(GenericFakeChatModel):

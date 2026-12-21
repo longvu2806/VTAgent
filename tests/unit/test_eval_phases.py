@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from core.generation.prompting import NOT_FOUND
 from core.models import Answer, Chunk, Citation, RetrievedChunk
-from core.prompting import NOT_FOUND
 from tests.eval.dataset import load_dataset
 from tests.eval.generate import prepare_run_dir, run
 from tests.eval.metrics import select_metrics, score_run

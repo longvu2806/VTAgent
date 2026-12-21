@@ -5,10 +5,10 @@ from langchain_core.language_models import FakeListChatModel
 from qdrant_client import QdrantClient
 
 from core.agent.query.graph import QueryGraph
+from core.generation.pipeline import RAGPipeline
 from core.models import Answer, Chunk
-from core.pipeline import RAGPipeline
-from core.retrieval import Retriever
-from core.stores import VectorStore
+from core.retrieval.retriever import Retriever
+from core.storage.vector_store import VectorStore
 
 
 class CountingRAG:

@@ -2,7 +2,7 @@
 
 import pytest
 
-from core.sparse import BgeM3SparseEncoder, BM25Encoder, normalize_numbers, tokenize
+from core.retrieval.sparse import BgeM3SparseEncoder, BM25Encoder, normalize_numbers, tokenize
 
 
 def _bm25(normalize=False):

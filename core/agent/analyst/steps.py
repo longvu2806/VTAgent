@@ -6,8 +6,8 @@ import re
 from collections import defaultdict
 
 from core.agent.analyst.tools import catalogue
+from core.ingestion.metadata import document_label
 from core.models import Chunk, RetrievedChunk
-from core.structure import document_label
 
 
 def by_document(pool: list[RetrievedChunk]) -> list[list[RetrievedChunk]]:

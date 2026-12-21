@@ -14,7 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 
-from core.prompting import NOT_FOUND
+from core.generation.prompting import NOT_FOUND
 from tests.eval.dataset import Dataset, EvalItem
 from tests.eval.runs import RunRecord
 

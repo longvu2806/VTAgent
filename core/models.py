@@ -27,6 +27,7 @@ class Chunk:
     doc_number: str = ""  # the document's number, e.g. "389/2026/NĐ-CP" (R2+)
     header: str = ""  # R2 contextual header, embedded with the text; text itself stays verbatim
     parent_section: str = ""  # the section the parent covers: ``section`` without the item (R1+)
+    tenant_id: str = ""  # the organisation that owns the document; "" for the single-user CLI and the evals
 
 
 @dataclass(frozen=True)

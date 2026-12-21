@@ -1,0 +1,31 @@
+# What the CLI, the API and the worker need at run time (the Docker image installs only this).
+# requirements.txt adds the tests and the eval on top.
+langchain==1.4.3
+langchain-core==1.6.9
+langchain-ollama==1.1.0
+langgraph==1.2.12
+pdfplumber==0.11.11
+pydantic-settings==2.15.0
+python-docx==1.2.0
+qdrant-client==1.19.1
+rich==15.0.0
+tokenizers==0.23.2
+
+# Hybrid search and reranking (R3–R4), CPU only, no PyTorch
+onnxruntime==1.30.0
+huggingface_hub==1.33.0
+numpy==2.4.6
+bge-m3-lite==0.6.2
+
+# Models behind an OpenAI-compatible server (vLLM on the GPU server)
+openai==3.3.0
+langchain-openai==1.7.0
+
+# Service: HTTP API, PostgreSQL catalogue, sign-in (main_api.py, main_worker.py)
+fastapi==0.165.0
+uvicorn==0.54.0
+python-multipart==0.0.34
+httpx==0.28.1
+psycopg[binary,pool]==3.3.10
+psycopg-pool==3.3.4
+argon2-cffi==25.1.0

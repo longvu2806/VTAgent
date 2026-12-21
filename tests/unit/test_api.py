@@ -11,7 +11,7 @@ from qdrant_client import QdrantClient
 
 from api.app import create_app
 from core.models import Answer, Chunk, Citation, RetrievedChunk
-from core.stores import VectorStore
+from core.storage.vector_store import VectorStore
 from services.container import Services
 from services.auth.google import GoogleIdentity, GoogleSignInError
 from services.auth.service import AuthService
@@ -30,7 +30,8 @@ class FakeGraph:
         self.tenant_id = tenant_id
 
     def ask(self, question):
-        chunk = Chunk("c1", "v1", f"{self.tenant_id}.docx", 2, 0, "Phạt 8%.", document_id="d1", tenant_id=self.tenant_id)
+        chunk = Chunk("c1", "v1", f"{self.tenant_id}.docx", 2, 0, "Phạt 8%.", document_id="d1", tenant_id=self.tenant_id,
+                      title=f"Hợp đồng {self.tenant_id}")
         return Answer(f"Phạt 8% [S1] ({self.tenant_id}).", [Citation("S1", chunk)], [RetrievedChunk(chunk, 1.0)],
                       timings={"generate": 1.0}, trace={"outcome": "pass"})
 
@@ -49,13 +50,22 @@ class FakeGoogle:
 
 
 @pytest.fixture
-def app(db, tmp_path):
+def vectors():
+    """The shared collection, holding one passage of tenant vinh-tam."""
+    store = VectorStore(QdrantClient(":memory:"), "api")
+    chunk = Chunk("00000000-0000-0000-0000-000000000001", "v1", "hd.pdf", 3, 0, "Phạt 8%.", section="Điều 5",
+                  parent_text="Điều 5. Phạt 8%. Bồi thường thiệt hại.", document_id="d1", tenant_id="vinh-tam", title="Hợp đồng")
+    store.upsert([chunk], [[1.0] + [0.0] * 15])
+    return store
+
+
+@pytest.fixture
+def app(db, tmp_path, vectors):
     create_tenant(db, "vinh-tam", "Vĩnh Tâm", "admin@vinhtam.vn", PASSWORD)
     create_tenant(db, "hoa-minh", "Hòa Minh", "boss@hoaminh.vn", PASSWORD)
-    svc = Services(db=db, auth=AuthService(db, timedelta(hours=1)),
-                   documents=DocumentService(db, LocalBlobStore(tmp_path / "blobs"),
-                                             VectorStore(QdrantClient(":memory:"), "api"), max_bytes=2**20),
-                   chat=ChatService(db, FakeGraph), google=FakeGoogle(GoogleIdentity("g-1", "lan@vinhtam.vn", True, "Lan")),
+    svc = Services(db=db, auth=AuthService(db, timedelta(hours=1), allow_signup=True),
+                   documents=DocumentService(db, LocalBlobStore(tmp_path / "blobs"), vectors, max_bytes=2**20),
+                   chat=ChatService(db, FakeGraph, vectors), google=FakeGoogle(GoogleIdentity("g-1", "lan@vinhtam.vn", True, "Lan")),
                    secure_cookies=False)
     return create_app(svc)
 
@@ -128,8 +138,9 @@ def test_a_question_is_answered_from_the_askers_tenant_and_kept(app):
 
     assert answer["answer"] == "Phạt 8% [S1] (vinh-tam)." and answer["citations"][0]["source"] == "vinh-tam.docx"
     assert answer["outcome"] == "pass"
-    [turn] = a.get(f"/api/v1/conversations/{answer['conversation_id']}").json()
+    [turn] = a.get(f"/api/v1/conversations/{answer['conversation_id']}").json()["turns"]
     assert turn["question"] == "Mức phạt?" and turn["citations"][0]["label"] == "S1"
+    assert (turn["status"], turn["outcome"], turn["citations"][0]["document_title"]) == ("answered", "pass", "Hợp đồng vinh-tam")
     assert b.get(f"/api/v1/conversations/{answer['conversation_id']}").status_code == 404
     assert b.post("/api/v1/ask", json={"question": "Tiếp?", "conversation_id": answer["conversation_id"]}).status_code == 400
 
@@ -155,8 +166,86 @@ def test_google_sign_in_checks_the_state_and_opens_a_session(app):
     assert done.status_code == 302 and client.get("/api/v1/auth/me").json()["email"] == "lan@vinhtam.vn"
 
 
-def test_google_sign_in_of_someone_not_added_is_refused(app):
+def test_the_sign_in_page_learns_whether_google_is_set_up(app):
+    assert TestClient(app).get("/api/v1/auth/providers").json() == {"password": True, "google": True, "signup": True}
+
+
+def test_google_sign_in_of_someone_not_added_is_refused_when_signing_up_is_closed(app):
+    app.state.services.auth.allow_signup = False
     client = TestClient(app, follow_redirects=False)
     state = parse_qs(urlparse(client.get("/api/v1/auth/google/start").headers["location"]).query)["state"][0]
 
     assert client.get("/api/v1/auth/google/callback", params={"code": "good-code", "state": state}).status_code == 403
+
+
+def _events(response) -> list[dict]:
+    import json
+
+    return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: {")]
+
+
+def test_a_streamed_answer_sends_the_answer_its_citations_and_the_turn(app):
+    a = _client(app)
+    conversation = a.post("/api/v1/conversations", json={"title": "Phạt"}).json()
+
+    response = a.post(f"/api/v1/conversations/{conversation['id']}/turns", json={"question": "Mức phạt?"})
+    events = _events(response)
+
+    assert response.headers["x-vercel-ai-ui-message-stream"] == "v1" and response.text.endswith("data: [DONE]\n\n")
+    assert [e["type"] for e in events] == ["start", "text-start", "text-delta", "text-end", "data-citations",
+                                           "data-turn", "finish"]
+    assert events[2]["delta"] == "Phạt 8% [S1] (vinh-tam)." and events[5]["data"]["status"] == "answered"
+    assert len(a.get(f"/api/v1/conversations/{conversation['id']}").json()["turns"]) == 1
+
+
+def test_a_stream_into_someone_elses_conversation_reports_an_error(app):
+    conversation = _client(app).post("/api/v1/conversations", json={"title": "Phạt"}).json()
+    response = _client(app, "boss@hoaminh.vn").post(f"/api/v1/conversations/{conversation['id']}/turns",
+                                                    json={"question": "Mức phạt?"})
+
+    assert [e["type"] for e in _events(response)] == ["start", "error"]
+
+
+def test_a_passage_is_shown_only_to_its_tenant(app):
+    path = "/api/v1/passages/00000000-0000-0000-0000-000000000001"
+    passage = _client(app).get(path).json()
+
+    assert (passage["text"], passage["context"], passage["page"]) == ("Phạt 8%.", "Điều 5. Phạt 8%. Bồi thường thiệt hại.", 3)
+    assert _client(app, "boss@hoaminh.vn").get(path).status_code == 404
+
+
+def test_the_built_ui_is_served_and_its_routes_fall_back_to_the_index(db, tmp_path, vectors):
+    web = tmp_path / "dist"
+    (web / "assets").mkdir(parents=True)
+    (web / "index.html").write_text("<div id=root></div>")
+    (web / "assets" / "app.js").write_text("console.log(1)")
+    svc = Services(db=db, auth=AuthService(db, timedelta(hours=1)), documents=None, chat=None, google=None,
+                   secure_cookies=False)
+    client = TestClient(create_app(svc, web))
+
+    assert client.get("/assets/app.js").text == "console.log(1)"
+    assert client.get("/c/123").text == "<div id=root></div>"  # a page of the UI's router
+    assert client.get("/../../etc/passwd").text == "<div id=root></div>"
+    assert client.get("/api/v1/nothing").status_code == 404
+
+
+def test_signing_up_opens_a_session_in_a_new_organisation(app):
+    client = TestClient(app)
+    response = client.post("/api/v1/auth/signup", json={"email": "chi@donga.vn", "password": PASSWORD, "name": "Mai",
+                                                        "organisation": "Công ty Đông Á"})
+
+    assert response.status_code == 201 and response.json()["role"] == "admin"
+    assert client.get("/api/v1/documents").json() == []  # nothing of anyone else's
+    assert client.patch("/api/v1/admin/organisation", json={"name": "Đông Á Group"}).json()["tenants"][0]["name"] == "Đông Á Group"
+    assert client.post("/api/v1/auth/signup", json={"email": "chi@donga.vn", "password": PASSWORD,
+                                                    "organisation": "Khác"}).status_code == 400
+
+
+def test_a_new_google_account_names_its_organisation_at_the_start(app):
+    client = TestClient(app, follow_redirects=False)
+    start = client.get("/api/v1/auth/google/start", params={"organisation": "Văn phòng Lan"})
+    state = parse_qs(urlparse(start.headers["location"]).query)["state"][0]  # lan@vinhtam.vn is not a member yet
+
+    assert client.get("/api/v1/auth/google/callback", params={"code": "good-code", "state": state}).status_code == 302
+    me = client.get("/api/v1/auth/me").json()
+    assert (me["email"], me["role"], me["tenants"][0]["name"]) == ("lan@vinhtam.vn", "admin", "Văn phòng Lan")

@@ -29,15 +29,15 @@ from core.agent.critic.prompts import Plan, Verdict
 from core.agent.critic.state import CriticState
 from core.agent.critic.steps import (STEP_REF, assignment, case, merged, needed, note, numbered, refs, step_id,
                                      valid)
-from core.context import assemble
 from core.models import Answer, RetrievedChunk
-from core.retrieval import Retrieval
+from core.retrieval.context import assemble
+from core.retrieval.retriever import Retrieval
 from observability import log, timed
 
 if TYPE_CHECKING:
-    from core.pipeline import RAGPipeline
-    from core.rerank import Reranker
-    from core.retrieval import Retriever
+    from core.generation.pipeline import RAGPipeline
+    from core.retrieval.rerank import Reranker
+    from core.retrieval.retriever import Retriever
 
 # A verdict the model could not write: search again, the branch that can still add something.
 UNREADABLE = Verdict(coverage=[], outcome="decompose", keep=[], reason="The check gave no readable verdict.")

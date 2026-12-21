@@ -13,6 +13,9 @@
 - **`core/` and `services/` building blocks are config-free:** they take a `*Config`
   dataclass or plain arguments. The config-aware spots are `core/agent_factory.py` and
   `service_factory.py` (see `configuration_rules.md`).
+- **Engine layout:** `core/` groups modules by pipeline stage: `ingestion/` (with `chunkers/`), `retrieval/`,
+  `generation/`, `storage/`, `agent/`; `models.py` and `agent_factory.py` stay at its top. Put a new module in the
+  stage it belongs to, not at the top of `core/`.
 - **Agents** live in `core/agent/<name>/`: `graph.py` (a LangGraph `StateGraph`, nodes are
   methods), `state.py` (TypedDict, types imported at run time), `steps.py` (what nodes
   compute, no model calls), `prompts.py`. Node names differ from state keys.

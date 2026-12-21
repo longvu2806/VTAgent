@@ -1,28 +1,190 @@
 # VTAgent
 
-Offline question answering over confidential Vietnamese documents, running on
-one laptop with Ollama. This repo currently implements a single-pass RAG
-pipeline (retrieve, then answer with `[S#]` citations) and the retrieval
-configurations R0, R1, R3, R3′ and R4 of the ablation plan (see
-[Retrieval configurations](#retrieval-configurations)). Design: `doc/VTAgent_SAD_v1_0.docx`.
+VTAgent answers questions about **confidential Vietnamese documents**, mainly contracts and legal texts,
+**without sending a word of them outside the machine** it runs on. Each answer cites the passages it rests on
+(`[S1]`, `[S2]`, …), so every sentence can be checked against the source.
 
-## Setup (Windows)
+It is a multi-agent system built on Advanced RAG:
 
-1. Install [Ollama](https://ollama.com) and pull the models:
+- Retrieval uses outline-aware chunking, contextual headers, hybrid dense + BM25 search and cross-encoder
+  reranking.
+- An **Analyst** agent decides how much of the archive a question needs.
+- A **critic** agent checks the draft answer and repairs it once.
+
+VTAgent comes in two forms:
+
+- **CLI**: for one user, with no database. The evaluations run through it.
+- **Service**: an HTTP API with a web UI that serves several organisations from one machine. It handles
+  sign-in, document versions and an ingest queue.
+
+Both run on a laptop with Ollama, and on a GPU server with vLLM.
+
+The design is in `doc/VTAgent_SAD_v1_0.docx`, and the diagrams are in `doc/design/`.
+
+---
+
+## Quickstart (laptop, CLI)
+
+```bash
+ollama pull qwen3.5:9b && ollama pull bge-m3      # Ollama app running
+python -m venv .venv && .venv\Scripts\activate
+pip install -r requirements.txt
+python main.py ingest contract.docx appendix.pdf
+python main.py ask "Mức phạt chậm giao hàng là bao nhiêu?"
+```
+
+This runs the R0 baseline: fixed chunks, dense search and top-5 passages. Qdrant runs embedded under
+`data/qdrant`. For the full system, see [Retrieval configurations](#retrieval-configurations) and
+[Agents](#agents). To serve several users, see [Running the service](#running-the-service-on-a-laptop).
+
+---
+
+## Architecture
+
+The layers depend inward only. The question-answering engine never imports sign-in, tenants or HTTP.
+
+| Layer | Directory | Role |
+|---|---|---|
+| Engine | `core/` | Parsing, chunking, the vector index, retrieval, generation and the agents. Config-free, except `core/agent_factory.py`. |
+| Application | `services/` | Tenants, sign-in, document versions, original files, the ingest queue and conversations, stored in PostgreSQL. Config-free, except `service_factory.py`. |
+| Transport | `api/`, `web/` | FastAPI under `/api/v1`, with answers streamed over SSE, and the React web UI. |
+| Entry points | `main.py`, `main_api.py`, `main_worker.py`, `tests/eval/` | The CLI, the API server, the ingest worker and the evaluation. |
+| Cross-cutting | `config.py`, `observability.py` | One pydantic-settings `Settings` class (`VTAGENT_*`), and logging. |
+
+```
+core/
+  models.py               shared data types (Chunk, Answer, …)
+  agent_factory.py        settings → components; the only config-aware module in core/
+  ingestion/              file → chunks → vectors
+    ingestor.py           parse, chunk, embed, store; skips files already indexed
+    parsing.py            PDF (pdfplumber) and DOCX → pages of text, without running headers
+    metadata.py           document title, number and date
+    chunkers/             base.py · fixed.py (R0) · structured.py (R1) · headers.py (R2)
+  retrieval/              question → passages
+    retriever.py          dense / hybrid search, reranking, parent expansion
+    sparse.py             BM25 and bge-m3 sparse encoders
+    rerank.py             cross-encoder (bge-reranker-v2-m3, ONNX)
+    context.py            passages → the numbered sources of the prompt, within a token budget
+  generation/             passages → answer
+    pipeline.py           plain RAG: retrieve, then answer with [S#] citations
+    prompting.py          answer prompts v1–v3, citation handling
+  storage/
+    vector_store.py       Qdrant collection; every search is filtered by tenant
+    registry.py           documents indexed by the CLI (SQLite)
+  agent/                  LangGraph agents: graph.py · state.py · steps.py · prompts.py
+    query/                routes a question to the configured agent
+    analyst/              detail · read a few documents closely · sweep the archive
+    critic/               draft → check → pass, narrow, or plan new searches → rewrite
+services/
+  db.py, migrations/      PostgreSQL pool; the schema is migrated at startup
+  tenancy/ auth/          organisations, members, password (argon2id) and Google sign-in, sessions
+  documents/ storage/     documents and their versions; original files on disk
+  jobs/                   ingest queue (FOR UPDATE SKIP LOCKED) and the worker loop
+  chat/                   conversations, turns, citations; stage progress for the stream
+api/                      app.py, deps.py, schemas.py, stream.py, routers/v1/
+web/                      React 19 + TanStack Router/Query + Tailwind; built into web/dist
+```
+
+### Three stores
+
+| What | Where | Key |
+|---|---|---|
+| Original files | a folder on disk (`VTAGENT_BLOB_ROOT`) | `{tenant}/source/{sha256}{suffix}`: deleting a tenant deletes one folder |
+| Chunks and vectors | Qdrant, one collection per configuration | each point carries `tenant_id`, and every search is filtered by it |
+| Everything else | PostgreSQL | tenants, users, sessions, documents and versions, the ingest queue, conversations |
+
+Uploading a file to an existing document adds a **version**. Once the new version is indexed, it replaces
+the old one in search. The old file and its record stay.
+
+---
+
+## Design principles
+
+- **Nothing leaves the machine.** The models run locally (Ollama or vLLM). The only online call is the
+  evaluation judge, which sees public or synthetic documents only and never runs in the system itself.
+- **Accuracy first.** Latency is measured (p50/p95) but has no ceiling. One LLM call may last at most
+  300 s, which stops repetition loops.
+- **One change, one measurement.** Each retrieval step is a setting. Each ablation configuration (R0–R5)
+  is reproducible from settings alone, and gets its own Qdrant collection.
+- **Building blocks are config-free.** `core/` and `services/` take plain arguments or `*Config`
+  dataclasses. Only the two factories and the entry points read `settings`.
+- **Agents are graphs.** Each agent is a LangGraph `StateGraph` whose nodes are methods. What a node
+  computes lives in `steps.py` and is tested without a model. Prompts live in `prompts.py`.
+- **General across document types.** Chunking follows any outline: Phần / Chương / Điều / Khoản / Điểm in
+  legal texts, and numbered or markdown headings elsewhere. No rule is written for one document or one
+  test question.
+- **Tenants are isolated at every query.** Each `services/` query filters by `tenant_id`, and each vector
+  search goes through `VectorStore.for_tenant`.
+
+---
+
+## Retrieval configurations
+
+These are the ablation steps of SAD Table 6.5. Each one is set in `.env`.
+
+| Id | Change | Settings |
+|---|---|---|
+| R0 | Fixed 400-token chunks, dense search, top-5 | `VTAGENT_CHUNKING=fixed` |
+| R1 | Parent–child chunks along the outline | `VTAGENT_CHUNKING=structured` |
+| R2 | Contextual headers (document title + heading path), embedded with each chunk | `VTAGENT_CONTEXTUAL_HEADERS=true` |
+| R3 | BM25 sparse vectors, fused with dense by RRF (40 + 40 candidates) | `VTAGENT_SPARSE=bm25` (R3′: `bge-m3`) |
+| R4 | Cross-encoder reranking, 40 → top-k | `VTAGENT_RERANK=true` |
+| R5 | Claim checking and a second retrieval round | `VTAGENT_CRITIC=true` (see [Agents](#agents)) |
+
+- **Collections:** chunking, headers and the sparse type change the index. Give each combination its own
+  `VTAGENT_COLLECTION`, for example `vtagent_docs_r3_headers`, and ingest again. A collection built for
+  another configuration is refused with an error, instead of returning wrong results. Reranking and the
+  agents work at question time, so they reuse the collection.
+- **First use downloads models:**
+  - R4 downloads the reranker `onnx-community/bge-reranker-v2-m3-ONNX` int8 (571 MB).
+  - R3′ downloads the bge-m3 sparse model (about 600 MB).
+
+  Both run on the CPU with onnxruntime. Afterwards, set `HF_HUB_OFFLINE=1` and `BGE_M3_LITE_OFFLINE=1`.
+- **Answer prompt:** `VTAGENT_PROMPT=v2` is the default (`core/generation/prompting.py`).
+
+### Chunkers
+
+| Function | File | Method |
+|---|---|---|
+| `Piece` | `core/ingestion/chunkers/base.py` | What every chunker returns: text, page, section path, parent |
+| `split_pages_fixed` | `core/ingestion/chunkers/fixed.py` | Fixed token windows (R0) |
+| `split_structured` | `core/ingestion/chunkers/structured.py` | Parents and children along the document's outline (R1). Recognises legal articles, clauses and points, and numbered and markdown headings. Falls back to 300-token windows when no structure is found |
+| `context_header` | `core/ingestion/chunkers/headers.py` | The R2 header `[document › Chương … › Điều … › Khoản …]`, trimmed to a token limit while keeping every number |
+
+---
+
+## Agents
+
+`VTAGENT_CRITIC` and `VTAGENT_ANALYST` choose the graph. `core/agent/query/graph.py` routes each question
+to that graph.
+
+| Settings | What answers |
+|---|---|
+| neither | Plain RAG: the top-k passages, one answer |
+| `VTAGENT_ANALYST=true` | The Analyst sorts the question into one of three kinds. A **detail** is answered from the top-k passages. A question about **a few documents** gets those documents read closely, whole when they fit. A question about **the whole archive** gets a sweep over many documents, with the relevant passages of each |
+| `VTAGENT_CRITIC=true` | The critic writes a draft and checks it against the sources. It then passes the draft, **narrows** the passages to the ones that matter, or **plans new searches** for missing parts. After a repair it rewrites the answer once. If the rewrite times out, the first draft is kept |
+| both | The critic works over the evidence the Analyst gathered. This is the configuration chosen for the thesis |
+
+---
+
+## Running on a laptop
+
+Reference machine: Ryzen 7 8845HS with a Radeon 780M iGPU and 32 GB RAM. All commands run from the
+repository root, with the virtual environment active.
+
+### Prerequisites
+
+1. **Ollama:** install the app, then pull the models. Enable the iGPU and an 8k context, and restart Ollama
+   afterwards.
 
    ```bash
    ollama pull qwen3.5:9b
    ollama pull bge-m3
-   ```
-
-   Enable the iGPU and a large enough context (SAD 8.4), then restart Ollama:
-
-   ```bash
    setx OLLAMA_IGPU_ENABLE 1
    setx OLLAMA_CONTEXT_LENGTH 8192
    ```
 
-2. Create the environment:
+2. **Python 3.11+:** create the environment.
 
    ```bash
    python -m venv .venv
@@ -30,286 +192,197 @@ configurations R0, R1, R3, R3′ and R4 of the ablation plan (see
    pip install -r requirements.txt
    ```
 
-3. Optional: copy `.env.example` to `.env` to override settings.
+3. **Settings:** copy `.env.example` to `.env`. It lists every setting with its default. Each entry point
+   logs the effective settings when it starts.
 
-The first run downloads the bge-m3 tokenizer from Hugging Face. After that, set
-`HF_HUB_OFFLINE=1` so processing makes no outbound connections (NFR-01).
+4. **Offline from then on:** the first run downloads the bge-m3 tokenizer. Afterwards, set
+   `HF_HUB_OFFLINE=1`.
 
-## Usage
+To run the full system on the laptop (R4 + R2, critic + Analyst, 10 passages), put this in `.env`:
 
-Run every command from the repository root with the virtual environment
-activated (`.venv\Scripts\activate`). Make sure Ollama is running first.
-Settings come from `.env` (see `.env.example`); the effective settings are
-logged at the start of every run.
+```bash
+VTAGENT_CHUNKING=structured
+VTAGENT_CONTEXTUAL_HEADERS=true
+VTAGENT_SPARSE=bm25
+VTAGENT_RERANK=true
+VTAGENT_TOP_K=10
+VTAGENT_CONTEXT_BUDGET_TOKENS=5000
+VTAGENT_CRITIC=true
+VTAGENT_ANALYST=true
+VTAGENT_COLLECTION=vtagent_docs_full
+```
 
-### 1. Ingest documents
+### The CLI
 
 ```bash
 python main.py ingest contract.docx appendix.pdf
-```
-
-Pass one or more files. Each file is parsed, split into 400-token chunks,
-embedded with bge-m3 and indexed in Qdrant. One line is printed per file:
-
-```
-indexed contract.docx → 648899d2d11bab78 (12 chunks)
-rejected: notes.txt: unsupported format '.txt' (PDF and DOCX only)
-rejected: scan.pdf: no text layer found (scanned document?)
-not found: missing.pdf
-```
-
-- **Formats:** PDF and DOCX with a text layer. Scanned PDFs and other formats
-  are rejected with the reason; the remaining files are still ingested.
-- **Re-ingesting is safe:** a file already indexed (same content) is skipped,
-  so you can re-run the same command after adding new files.
-- **Whole folder:** PowerShell does not expand `*` for Python, so pass the files
-  explicitly:
-
-  ```powershell
-  python main.py ingest (Get-ChildItem docs\*.pdf, docs\*.docx).FullName
-  ```
-
-- **Where data goes:** `data/files/` keeps a copy of each original (for checking
-  citations), `data/qdrant/` holds the index, `data/vtagent.db` lists the
-  indexed documents.
-- **Start over:** delete the `data/` folder and ingest again.
-- **Changed chunking settings?** Also change `VTAGENT_COLLECTION` (e.g.
-  `vtagent_docs_r0_300`). Documents are tracked per collection, so files already
-  indexed with the old settings would otherwise be skipped.
-
-### Retrieval configurations
-
-Set in `.env` (SAD Table 6.5); every line of a preset is needed:
-
-| Config | Settings |
-|---|---|
-| R0: fixed 400-token chunks, dense search | `VTAGENT_CHUNKING=fixed`, `VTAGENT_COLLECTION=vtagent_docs_r0` |
-| R1: parent–child chunks (Điều / Khoản / Điểm) | `VTAGENT_CHUNKING=structured`, `VTAGENT_COLLECTION=vtagent_docs_r1` |
-| R3: R1 + BM25, fused with dense by RRF (40 + 40 candidates) | R1 chunking, `VTAGENT_SPARSE=bm25`, `VTAGENT_COLLECTION=vtagent_docs_r3` |
-| R3′: R1 + bge-m3 sparse weights instead of BM25 | R1 chunking, `VTAGENT_SPARSE=bge-m3`, `VTAGENT_COLLECTION=vtagent_docs_r3b` |
-| R4: R3 + cross-encoder reranking, 40 → 5 | R3 settings and `VTAGENT_RERANK=true` |
-
-- **Collections:** each sparse type has its own index, so switching type means switching
-  collection and ingesting again. A collection built for another configuration is refused
-  with an error instead of returning wrong results. R4 reranks at question time, so it reuses
-  the R3 collection.
-- **Variants:** `VTAGENT_NORMALIZE_NUMBERS=true` (BM25 only, needs its own collection) writes
-  each amount and date one way, so "160 triệu" matches "160.000.000".
-  `VTAGENT_RERANK_THRESHOLD` (0–1) drops chunks the reranker scores lower; if none is left, the
-  answer is "not found" without calling the LLM. Unset, the 5 best are always kept.
-- **First use downloads models:** R4 the reranker `onnx-community/bge-reranker-v2-m3-ONNX`
-  int8 (571 MB, Hugging Face cache); R3′ the bge-m3 int8 ONNX model through `bge-m3-lite`
-  (about 600 MB, under `~/.cache/bge-m3-lite`). Both run on the CPU with onnxruntime. Once
-  downloaded, set `HF_HUB_OFFLINE=1` and `BGE_M3_LITE_OFFLINE=1` for offline processing.
-- R3′ and R4 together keep two ONNX models in RAM next to Ollama's; check the memory headroom
-  before combining them.
-
-### 2. Ask questions
-
-```bash
+python main.py ingest (Get-ChildItem docs\*.pdf, docs\*.docx).FullName   # a folder, in PowerShell
 python main.py ask "Mức phạt chậm giao hàng là bao nhiêu?"
 ```
 
-Quote the question. The system retrieves the 5 most similar chunks, and
-qwen3.5:9b answers from them only. Each sentence ends with a source label, and
-a table maps every label to its file, page and text so you can check it:
+- **Ingesting:**
+  - Accepts PDF and DOCX files with a text layer. A scanned PDF or another format is rejected with the
+    reason, and the other files are still ingested.
+  - Re-ingesting a file that is already indexed skips it.
+  - Data goes to `data/`: `data/files/` holds copies of the originals, `data/qdrant/` the index, and
+    `data/vtagent.db` the registry.
+  - To start over, delete `data/`.
+- **Answers:**
+  - Each sentence ends with a source label, and a table maps every label to its file, page and text.
+  - When the documents do not hold the answer, the reply is exactly *"Không tìm thấy thông tin này trong
+    tài liệu đã nạp."*
+  - Each `ask` is independent.
 
-```
-Mức phạt là 0,05% giá trị phần nghĩa vụ bị vi phạm cho mỗi ngày chậm,
-tối đa 8% [S1].
+### Running the service on a laptop
 
-┌───────┬───────────────┬──────┬──────────────────────────────────┐
-│ Label │ Source        │ Page │ Text                             │
-├───────┼───────────────┼──────┼──────────────────────────────────┤
-│ S1    │ contract.docx │ –    │ Điều 5. Phạt vi phạm. Trường hợp…│
-└───────┴───────────────┴──────┴──────────────────────────────────┘
-```
+The service needs a **Qdrant server**, because the API and the worker share it. It also needs a
+**PostgreSQL** database. Ollama stays on the host.
 
-- Page shows `–` for DOCX files, which have no pages.
-- If the documents do not contain the answer, the reply is exactly
-  *"Không tìm thấy thông tin này trong tài liệu đã nạp."* and no table is shown.
-- Expect about 10–30 s per question on the reference laptop; the first question
-  after starting Ollama is slower because the model has to load.
-- Each `ask` is independent: the R0 baseline has no conversation memory, so a
-  follow-up must repeat its context ("phạt *chậm giao hàng* tối đa bao nhiêu?",
-  not "tối đa bao nhiêu?").
-- **Answer prompt:** `VTAGENT_PROMPT=v2` (default) or `v1` (the original); v2 adds rules
-  against the answer errors found in the R4 run: items listed for a range they only partly
-  match, answers longer than asked, documents named by their file name, whole questions
-  refused when the sources answer part of them. `v3` is v2 with the conclusion stated after the
-  source words it rests on, instead of first. All are in `core/prompting.py`.
-- **Agent graphs:** every agent is a LangGraph graph under `core/agent/`. `query/graph.py`
-  routes a question to the agent chosen by `VTAGENT_CRITIC` / `VTAGENT_ANALYST`:
-  `critic/` (draft → check → pass, or one repair by narrowing the passages or by a plan of new
-  searches) over the evidence `analyst/` gathers (one detail, a few documents read closely, or a
-  sweep of the archive), or over plain RAG's passages. Each agent folder holds `graph.py` (nodes
-  and edges), `state.py`, `steps.py` (what the nodes compute, no model calls) and `prompts.py`.
+1. **Qdrant**, with Docker:
 
-### 3. Run the tests
+   ```bash
+   docker run -d --name vtagent-qdrant -p 127.0.0.1:6333:6333 -v vtagent-qdrant:/qdrant/storage qdrant/qdrant:v1.19.0
+   ```
 
-```bash
-python -m pytest
-```
+2. **PostgreSQL:** use any local server (version 15 or later) with a role and an empty database. The
+   schema is created when the API or the worker starts.
 
-The unit tests run offline with fake models; Ollama is not needed. The tests of the service
-(`tests/unit/test_service_*.py`, `test_api.py`) also need a local PostgreSQL where they may create
-and drop databases; without `TEST_DATABASE_URL` they are skipped:
+   ```sql
+   CREATE ROLE vtagent LOGIN PASSWORD 'choose-one';
+   CREATE DATABASE vtagent OWNER vtagent;
+   ```
 
-```bash
-TEST_DATABASE_URL=postgresql://user@127.0.0.1:5432/postgres python -m pytest
-```
+3. **Settings** in `.env`, on top of the configuration above:
 
-### 4. Evaluate
+   ```bash
+   VTAGENT_QDRANT_URL=http://127.0.0.1:6333
+   VTAGENT_DATABASE_URL=postgresql://vtagent:choose-one@127.0.0.1:5432/vtagent
+   VTAGENT_COLLECTION=vtagent_service          # never the collection the CLI and the evals use
+   # VTAGENT_BLOB_ROOT=data/blobs               # original files
+   # VTAGENT_ALLOW_SIGNUP=false                 # only the people an administrator adds
+   # VTAGENT_GOOGLE_CLIENT_ID=… / VTAGENT_GOOGLE_CLIENT_SECRET=…   # Google sign-in; redirect URI
+   #   {VTAGENT_PUBLIC_BASE_URL}/api/v1/auth/google/callback
+   ```
 
-Evaluation runs in two phases, so answers are generated once and scored as often as
-needed.
+4. **Build the web UI** once, with Node 22+ and pnpm. The API serves `web/dist` at `/`.
 
-```bash
-# Phase 1: ask every question; needs Ollama and Qdrant (about 35 s per question)
-python -m tests.eval.generate data/test/luat_gtdb_2008_eval100.csv --name r0
-python -m tests.eval.generate data/test/luat_gtdb_2008_eval100.csv --name r0_dev --limit 10
+   ```bash
+   cd web && pnpm install && pnpm build && cd ..
+   ```
 
-# Phase 2: compute metrics and write a report
-python -m tests.eval.score data/eval_runs/r0                    # all metrics, RAGAS included
-python -m tests.eval.score data/eval_runs/r0 --skip ragas       # code metrics only: free, offline
-python -m tests.eval.score data/eval_runs/r0 --skip latency,mrr
-python -m tests.eval.score data/eval_runs/r0 --only faithfulness,factual_correctness
-```
+5. **Start** the API and the worker, in two terminals:
 
-The metrics, how each is computed and which are primary are specified in
-[tests/eval/METRICS.md](tests/eval/METRICS.md).
+   ```bash
+   python main_api.py serve --port 8080
+   python main_worker.py
+   ```
 
-- **Datasets:** `data/test/luat_gtdb_2008_eval100.csv` (one law; chunking and generation) and
-  `data/test/multidoc_retrieval_eval100.csv` (9 documents; numbers, document numbers, dates and
-  near-duplicate provisions that dense search misses — its `target` column names the configuration
-  expected to fix each question: `r3`, `r4`, `normalization`, `structure`, `control`, `trap`).
-- **Dataset format:** a CSV with the columns documented in `tests/eval/dataset.py`.
-  Only `id` and `question` are required; metrics that need a missing column are
-  skipped and the report says why. Documents named in the `doc` column (next to the
-  CSV) are ingested before the first question.
-- **Phase 1 output** in `data/eval_runs/<name>/`: `results_<time>.csv` (open in Excel:
-  answers, citations, retrieved pages, total latency and latency per stage, token
-  counts) and `records_<time>.jsonl` (full chunk texts, read by phase 2). `<time>` is
-  when the run was created (`YYYYMMDD-HHMMSS`); resuming keeps the same files.
-- **Chunk texts in the CSV:** columns `S1`…`S5` hold the sources exactly as the LLM read them
-  (R1+: after children were swapped for their article), matching the `[S#]` labels of the
-  answer; `hit_1`…`hit_5` hold the retrieved chunks by rank with their score. Each cell starts
-  with the file, page and section. Comparing the two shows whether a wrong answer came from
-  retrieval or from text the article expansion added. Runs generated before these columns
-  existed get them with `python -m tests.eval.runs data/eval_runs/<name>`, which rewrites the
-  CSV from the records without any model.
-- **Interrupted?** Rerun the same command: answered questions are skipped and failed
-  ones retried. Changing settings in `.env` requires a new `--name`, so one run never
-  mixes two configurations. Runs from before the `prompt` setting existed cannot be resumed
-  for the same reason; they used prompt v1.
-- **Time limit:** an answer still generating after `VTAGENT_LLM_TIMEOUT_S` (300 s) is
-  stopped (the model sometimes loops). It is kept as far as it got, marked `timed_out`,
-  scored like any answer and listed in the report; it is not retried.
-- **Phase 2 output:** `report_<time>.md`, a new one per scoring, with the summary,
-  latency per stage, scores per category and difficulty, and the failing questions.
-  Next to it, `scores_<time>.csv` has one row per question and one column per metric
-  (an empty cell: the metric does not apply to that question), for checking scores by hand.
-  Turn metrics on and off in `tests/eval/score.toml` or with `--only` / `--skip`. The
-  dataset is re-read, so a corrected dataset is scored without regenerating answers.
-- **RAGAS metrics** (`context_precision`, `context_recall`, `faithfulness`,
-  `answer_relevancy`, `factual_correctness` with `factual_precision` / `factual_recall`,
-  `semantic_similarity`) use an LLM judge
-  through any OpenAI-compatible API (DeepSeek directly, or OpenRouter) and bge-m3 on
-  the local Ollama:
-  1. In `.env`, set `VTAGENT_JUDGE_BASE_URL` (`https://api.deepseek.com` or
-     `https://openrouter.ai/api/v1`) and `VTAGENT_JUDGE_API_KEY` (`.env` is git-ignored;
-     never commit the key).
-  2. Choose the judge model in `[judge]` of `tests/eval/score.toml` (`deepseek-v4-flash`
-     on DeepSeek, `deepseek/deepseek-v4-flash` on OpenRouter).
-  3. Start Ollama, then score. Without a key, the judge metrics are reported as skipped.
+6. Open **http://127.0.0.1:8080**. You can start in either of two ways:
+   - Sign up at `/signup`, which creates an account with an organisation of its own.
+   - Create an organisation from the command line:
 
-  One scoring of 80 answerable questions costs about $0.3–0.6. Verdicts are cached in
-  the run directory (`judge_cache.jsonl`), so rescoring is free. The eval dataset is
-  public law text; the judge is used only for evaluation, never in the running system.
+     ```bash
+     python main_api.py create-tenant vinh-tam "Vĩnh Tâm" admin@vinhtam.vn   # asks for the admin's password
+     ```
 
-### 5. Run the service (organisations, sign-in, document versions)
+   Then upload files under **Tài liệu**. The worker indexes them, and their status changes to "Sẵn sàng".
+   Ask questions in a new chat. While the agents work, the answer streams the stage they are at, and
+   each citation opens its passage beside the answer.
 
-The CLI above is for one user. The service serves several organisations (tenants) from one
-machine: each signs in, uploads files and asks questions about its own documents only.
+**Developing the UI:** run `cd web && pnpm dev`, which starts a dev server on http://127.0.0.1:5173 and
+forwards `/api` to port 8080.
 
-- **Three stores:** original files on disk (`VTAGENT_BLOB_ROOT`, `{tenant}/source/{sha256}.pdf`),
-  chunks in Qdrant (each tagged with its tenant; every search is filtered by it), and PostgreSQL
-  for tenants, users, sessions, documents and their versions, the ingest queue and the
-  conversations (`services/migrations/`).
-- **Sign-in:** email and password (argon2id), or Google when `VTAGENT_GOOGLE_CLIENT_ID` and
-  `VTAGENT_GOOGLE_CLIENT_SECRET` are set. Nobody signs up: an administrator adds people by email.
-  Sessions are HttpOnly cookies, or `Authorization: Bearer <token>` for scripts.
-- **Versions:** uploading a file to an existing document adds a version; once indexed it replaces
-  the old one in search, while the old file and its record stay.
+**API:** every route is under `/api/v1`, and the schema is at `/openapi.json`.
+
+| Area | Routes |
+|---|---|
+| Sign-in | `auth/login`, `auth/signup`, `auth/logout`, `auth/me`, `auth/tenant`, `auth/password`, `auth/google/start` |
+| Administration | `admin/members`, `admin/organisation` |
+| Documents | `documents` (upload with `file`, and `document_id` for a new version), `documents/{id}`, `versions/{id}/file`, `jobs` |
+| Questions | `ask`, `conversations`, `conversations/{id}/turns` (SSE), `passages/{chunk_id}` |
+
+Sessions are HttpOnly cookies, or `Authorization: Bearer <token>` for scripts.
+
+### With Docker Compose
+
+`docker-compose.yml` runs Qdrant, PostgreSQL, the API (with the web UI) and the worker. The models come
+from Ollama on the host. Only the API is published, on 127.0.0.1 unless `API_BIND` says otherwise.
 
 ```bash
-# .env: VTAGENT_DATABASE_URL, VTAGENT_QDRANT_URL (a Qdrant server: the API and the worker share it)
-python main_api.py create-tenant vinh-tam "Vĩnh Tâm" admin@vinhtam.vn   # asks for the admin's password
-python main_api.py serve --port 8080
-python main_worker.py
-```
-
-API (all under `/api/v1`): `auth/login`, `auth/logout`, `auth/me`, `auth/tenant`, `auth/password`,
-`auth/google/start`, `admin/members`, `documents` (upload with `file`, and `document_id` for a
-new version), `documents/{id}`, `versions/{id}/file`, `jobs`, `ask`, `conversations`. The schema
-is at `/openapi.json`.
-
-#### With Docker
-
-`docker-compose.yml` runs Qdrant, PostgreSQL, the API and the worker; `docker-compose.gpu.yml`
-adds vLLM (the answer model and bge-m3) and runs the reranker on the GPU, with the agent settings
-of the measured configuration (critic + Analyst, Qwen3.6-27B FP8, 10 passages). Only the API is
-published, on 127.0.0.1 unless `API_BIND` says otherwise; Qdrant and PostgreSQL stay inside the
-compose network (Qdrant also on 127.0.0.1 for the CLI).
-
-```bash
-# .env: POSTGRES_PASSWORD (letters and digits), and optionally VTAGENT_GOOGLE_CLIENT_ID / _SECRET
-docker compose up -d --build                                  # laptop: models from Ollama on the host
-docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build   # GPU server (NVIDIA Container Toolkit)
+# .env: POSTGRES_PASSWORD (letters and digits), plus the VTAGENT_* configuration
+docker compose up -d --build
 docker compose run --rm api python main_api.py create-tenant vinh-tam "Vĩnh Tâm" admin@vinhtam.vn
 docker compose logs -f worker
 ```
 
-The first start downloads the models into the `hf-cache` volume (55 GB for the 27B); set
-`HF_HUB_OFFLINE=1` afterwards. A RunPod pod is itself a container and usually cannot run Docker:
-there, `deploy/runpod/` starts the same servers as processes.
+**On a GPU server** (NVIDIA Container Toolkit), `docker-compose.gpu.yml` adds two things:
 
-### 6. Benchmark on a GPU server (RunPod)
+- vLLM, serving Qwen3.6-27B FP8 and bge-m3.
+- The settings of the measured configuration, with the reranker on CUDA.
 
-Benchmarks run on a rented GPU (RunPod RTX A5000, 24 GB), standing in for a company's own
-server; development stays on the laptop. The models are served by vLLM (`VTAGENT_MODEL_SERVER=openai`)
-and the reranker runs on the GPU. Only public evaluation documents go to the pod.
+```bash
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+```
 
-1. **Create a pod:** RTX A5000, a PyTorch template with Python 3.11+ and a CUDA 12.8+ driver,
-   and a network volume of about 60 GB mounted at `/workspace` (it keeps the environments and
-   models, so later pods skip the downloads).
-2. **Code and data:** in `/workspace`, `git clone -b feat/gpu-deploy https://github.com/longvu2806/VTAgent.git`,
-   then copy `data/test/` from the laptop into `VTAgent/data/test/` (it is not in git), e.g. with
-   `scp -P <port> -r data/test root@<pod-ip>:/workspace/VTAgent/data/`.
-3. **On the pod**, from `/workspace/VTAgent`:
+The first start downloads about 55 GB of models into the `hf-cache` volume. Afterwards, set
+`HF_HUB_OFFLINE=1`.
+
+---
+
+## Tests
+
+```bash
+python -m pytest                                    # offline: fake models, in-memory Qdrant
+TEST_DATABASE_URL=postgresql://user@127.0.0.1:5432/postgres python -m pytest   # with the service tests
+cd web && pnpm typecheck && pnpm test               # web UI
+```
+
+The service tests (`tests/unit/test_service_*.py` and `test_api.py`) create and drop their own databases on
+the server that `TEST_DATABASE_URL` names. Without that variable, they are skipped.
+
+## Evaluation
+
+Evaluation runs in two phases. Answers are generated once, then scored as often as needed. The metrics are
+specified in [tests/eval/METRICS.md](tests/eval/METRICS.md).
+
+```bash
+# Phase 1: answer every question (needs Ollama and Qdrant). Rerun the same command to resume.
+python -m tests.eval.generate data/test/luat_gtdb_2008_eval100.csv --name r4_dev --limit 10
+
+# Phase 2: score and write report_<time>.md and scores_<time>.csv
+python -m tests.eval.score data/eval_runs/r4_dev --skip ragas            # code metrics: free, offline
+python -m tests.eval.score data/eval_runs/r4_dev                         # + RAGAS with an LLM judge
+```
+
+- **Datasets:** each dataset is a CSV whose columns are documented in `tests/eval/dataset.py`. The documents
+  named in its `doc` column are ingested before the first question. The test sets stay unused until the
+  configuration is final.
+- **Run output:** `data/eval_runs/<name>/` holds the answers, citations, the passages as the model read them
+  (`S1`…), the retrieved chunks (`hit_1`…), latency per stage and token counts. Each run records its
+  effective settings, so one run never mixes two configurations.
+- **The judge:** the RAGAS metrics use a judge behind an OpenAI-compatible API (DeepSeek or OpenRouter),
+  plus bge-m3 on Ollama.
+  - Set `VTAGENT_JUDGE_BASE_URL` and `VTAGENT_JUDGE_API_KEY` in `.env`, which is git-ignored.
+  - Choose the judge model in `tests/eval/score.toml`.
+  - Verdicts are cached in the run directory, so scoring again is free.
+
+## Benchmark on a rented GPU (RunPod)
+
+Benchmarks run on a rented RTX A5000 (24 GB), standing in for a company's own server, through vLLM
+(`VTAGENT_MODEL_SERVER=openai`). Only public evaluation documents go to the pod. A pod is itself a
+container and usually cannot run Docker, so `deploy/runpod/` starts the same servers as processes.
+
+1. Create a pod with the RTX A5000, a PyTorch template with Python 3.11+ and a CUDA 12.8+ driver. Attach a
+   network volume of about 60 GB at `/workspace`.
+2. Clone the repository into `/workspace`, then copy `data/test/` from the laptop. It is not in git.
+3. On the pod:
 
    ```bash
    bash deploy/runpod/setup.sh          # once: vLLM, VTAgent, Qdrant, models (~15–20 min)
-   bash deploy/runpod/start.sh          # Qdrant + vLLM (qwen3.5-9b FP8) + vLLM (bge-m3)
-   bash deploy/runpod/bench.sh --limit 3   # trial: 3 questions without and with thinking
-   nvidia-smi                           # all three on the GPU?
-   bash deploy/runpod/bench.sh          # all 100 questions, then /workspace/results.tgz
+   bash deploy/runpod/start.sh          # Qdrant + vLLM (answer model) + vLLM (bge-m3)
+   bash deploy/runpod/bench.sh          # the runs, then /workspace/results.tgz
    ```
 
-4. **Back on the laptop:** download `results.tgz`, unpack it into `data/`, **stop the pod**, then
-   score each run as usual:
-
-   ```bash
-   python -m tests.eval.score data/eval_runs/a5000_9b
-   python -m tests.eval.score data/eval_runs/a5000_9b_think
-   ```
-
-- **Two runs, one difference:** `bench.sh` runs R4 with prompt v2 twice, `VTAGENT_LLM_THINKING`
-  false then true; retrieval is identical, so any difference comes from the thinking.
-- **Another model:** `LLM_MODEL=<hf id> bash deploy/runpod/start.sh` and
-  `LLM_MODEL=<hf id> PREFIX=<run name> bash deploy/runpod/bench.sh`. A larger model needs a
-  larger `LLM_MEMORY` share, and a 27B model a pre-quantized (AWQ) checkpoint to fit 24 GB.
-- **Logs** are in `/workspace/logs/`; servers listen on 127.0.0.1 only.
-- **Trying `VTAGENT_MODEL_SERVER=openai` on the laptop** against Ollama's OpenAI-compatible API
-  (`http://127.0.0.1:11434/v1`) works, but that API ignores the thinking switch: qwen3.5 always
-  thinks there, so answers are correct but slow. vLLM follows the switch.
+   To use another model, run `LLM_MODEL=<hf id> bash deploy/runpod/start.sh`. A 27B model needs a
+   pre-quantized checkpoint to fit in 24 GB. Logs are in `/workspace/logs/`.
+4. Download `results.tgz`, unpack it into `data/`, **stop the pod**, then score each run on the laptop.

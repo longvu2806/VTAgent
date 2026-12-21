@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from core.prompting import NOT_FOUND
+from core.generation.prompting import NOT_FOUND
 from tests.eval.dataset import Dataset, EvalItem
 from tests.eval.metrics import JUDGE_METRICS, score_run, select_metrics
 from tests.eval.runs import RunRecord

@@ -9,9 +9,10 @@ import pytest
 from langchain_core.embeddings import DeterministicFakeEmbedding
 from qdrant_client import QdrantClient
 
-from core.chunking import split_pages_fixed
-from core.ingestion import Ingestor
-from core.stores import DocumentRegistry, VectorStore
+from core.ingestion.chunkers.fixed import split_pages_fixed
+from core.ingestion.ingestor import Ingestor
+from core.storage.registry import DocumentRegistry
+from core.storage.vector_store import VectorStore
 from services.auth.service import AuthService
 from services.documents.service import DocumentError, DocumentService, NotFound
 from services.jobs.store import JobStore

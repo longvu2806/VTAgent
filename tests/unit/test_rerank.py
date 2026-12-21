@@ -6,7 +6,7 @@ from tokenizers.models import WordLevel
 from tokenizers.pre_tokenizers import WhitespaceSplit
 
 from core.models import Chunk, RetrievedChunk
-from core.rerank import Reranker, onnx_cross_encoder
+from core.retrieval.rerank import Reranker, onnx_cross_encoder
 
 SCORES = {"a": 0.2, "b": 0.9, "c": 0.6, "d": 0.05}
 

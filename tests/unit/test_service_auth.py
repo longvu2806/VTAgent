@@ -105,3 +105,49 @@ def test_a_removed_member_is_signed_out_of_that_tenant(auth):
 def test_a_short_password_is_refused(auth):
     with pytest.raises(ValueError, match="at least"):
         auth.add_member(_admin(auth), "nv@vinhtam.vn", "member", password="ngan")
+
+
+def test_signing_up_creates_an_organisation_the_new_user_administers(db):
+    auth = AuthService(db, timedelta(hours=1), allow_signup=True)
+    token, who = auth.sign_up_password("Chi@DongA.vn", PASSWORD, "Chị Mai", "Công ty Đông Á")
+
+    assert (who.email, who.tenant_id, who.role) == ("chi@donga.vn", "cong-ty-dong-a", "admin")
+    assert auth.identity(token) == who
+    _, again = AuthService(db, timedelta(hours=1), allow_signup=True).sign_up_password(
+        "khac@donga.vn", PASSWORD, "", "Công ty Đông Á")
+    assert again.tenant_id.startswith("cong-ty-dong-a-")  # the name is taken: a suffix keeps them apart
+
+
+def test_an_email_that_has_an_account_cannot_sign_up_again(db):
+    auth = AuthService(db, timedelta(hours=1), allow_signup=True)
+    auth.sign_up_password("chi@donga.vn", PASSWORD, "", "Đông Á")
+
+    with pytest.raises(AuthError, match="already has an account"):
+        auth.sign_up_password("chi@donga.vn", PASSWORD, "", "Đông Á 2")
+
+
+def test_signing_up_can_be_closed(auth):
+    with pytest.raises(AuthError, match="closed"):
+        auth.sign_up_password("moi@donga.vn", PASSWORD, "", "Đông Á")
+
+
+def test_a_new_google_account_signs_up_with_an_organisation_when_allowed(db):
+    auth = AuthService(db, timedelta(hours=1), allow_signup=True)
+    _, named = auth.sign_in_google(GoogleIdentity("g-1", "lan@gmail.com", True, "Lan"), "Văn phòng Lan")
+    _, unnamed = auth.sign_in_google(GoogleIdentity("g-2", "hoa@gmail.com", True, "Hoa"))
+
+    assert (named.role, named.tenant_id) == ("admin", "van-phong-lan")
+    assert unnamed.tenant_id == "to-chuc-cua-hoa"
+    assert auth.sign_in_google(GoogleIdentity("g-1", "lan@gmail.com", True, "Lan"))[1].tenant_id == "van-phong-lan"
+
+
+def test_only_an_admin_renames_the_organisation(auth, db):
+    auth.rename_organisation(_admin(auth), "Vĩnh Tâm Group")
+    auth.add_member(_admin(auth), "nv@vinhtam.vn", "member", password="mat-khau-nhan-vien")
+
+    with pytest.raises(AuthError, match="administrator"):
+        auth.rename_organisation(auth.sign_in_password("nv@vinhtam.vn", "mat-khau-nhan-vien")[1], "Khác")
+    with db.transaction() as conn:
+        from services.tenancy.store import TenantStore
+
+        assert TenantStore(conn).get("vinh-tam").name == "Vĩnh Tâm Group"

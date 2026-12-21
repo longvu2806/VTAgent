@@ -39,7 +39,7 @@ class Settings(BaseSettings):
     llm_thinking_presence_penalty: float = 1.5
     llm_thinking_budget: int | None = None  # model server only: thinking tokens before vLLM makes the model answer
     llm_timeout_s: float = 300  # stops an answer stuck in a repetition loop
-    prompt: Literal["v1", "v2", "v3"] = "v2"  # answer prompt, core/prompting.py SYSTEM_PROMPTS
+    prompt: Literal["v1", "v2", "v3"] = "v2"  # answer prompt, core/generation/prompting.py SYSTEM_PROMPTS
     embedding_model: str = "bge-m3"
     tokenizer_name: str = "BAAI/bge-m3"  # must match embedding_model
 
@@ -93,7 +93,22 @@ class Settings(BaseSettings):
     judge_base_url: str = "https://openrouter.ai/api/v1"
     judge_api_key: SecretStr | None = None  # secret: set it in .env, which is git-ignored
 
+    # Service: the API (main_api.py) and the ingest worker (main_worker.py). The CLI and the evals do not use them.
+    database_url: SecretStr | None = None  # postgresql://user:password@host:5432/db; secret, as it holds a password
+    blob_root: Path = Path("data/blobs")  # original files, {tenant}/source/{sha256}
+    public_base_url: str = "http://127.0.0.1:8080"  # where users open the service; Google sends them back here
+    session_ttl_hours: int = 12
+    allow_signup: bool = True  # anyone may create an account with an organisation of its own; false: invitations only
+    max_upload_mb: int = 50
+    worker_poll_s: float = 2.0  # how often an idle worker looks for a queued file
+    # Sign-in with Google (OpenID Connect). Unset: only accounts with a password. The client is created in
+    # Google Cloud Console with the redirect URI {public_base_url}/api/v1/auth/google/callback.
+    google_client_id: str | None = None
+    google_client_secret: SecretStr | None = None
+
 
 JUDGE_SETTINGS = {"judge_base_url", "judge_api_key"}  # do not affect generated answers
+SERVICE_SETTINGS = {"database_url", "blob_root", "public_base_url", "session_ttl_hours", "allow_signup", "max_upload_mb",
+                    "worker_poll_s", "google_client_id", "google_client_secret"}  # nor do these
 
 settings = Settings()

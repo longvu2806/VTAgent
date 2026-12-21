@@ -4,7 +4,7 @@ from typing import TypedDict
 
 from core.agent.critic.prompts import Step, Verdict  # LangGraph reads these hints at run time
 from core.models import Answer, RetrievedChunk
-from core.retrieval import Retrieval
+from core.retrieval.retriever import Retrieval
 
 
 class CriticState(TypedDict, total=False):

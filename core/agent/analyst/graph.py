@@ -26,15 +26,15 @@ from core.agent.analyst.prompts import Choice, Picked, Scope
 from core.agent.analyst.state import AnalystState
 from core.agent.analyst.steps import by_document, catalogue_source, label, listing, numbered, unique
 from core.agent.analyst.tools import in_turn, sections
-from core.context import assemble
 from core.models import Answer, RetrievedChunk
-from core.retrieval import Retrieval
+from core.retrieval.context import assemble
+from core.retrieval.retriever import Retrieval
 from observability import log, timed
 
 if TYPE_CHECKING:
-    from core.pipeline import RAGPipeline
-    from core.retrieval import Retriever
-    from core.stores import VectorStore
+    from core.generation.pipeline import RAGPipeline
+    from core.retrieval.retriever import Retriever
+    from core.storage.vector_store import VectorStore
 
 
 @dataclass(frozen=True)

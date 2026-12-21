@@ -9,16 +9,19 @@ from typing import TYPE_CHECKING, TypeVar
 
 from config import Settings
 from config import settings as default_settings
-from core.chunking import context_header, split_pages_fixed, split_structured
-from core.context import assemble
 from core.agent.query.graph import QueryGraph
-from core.ingestion import Ingestor
-from core.pipeline import RAGPipeline
-from core.prompting import SYSTEM_PROMPTS
-from core.rerank import Reranker, onnx_cross_encoder
-from core.retrieval import Retriever
-from core.sparse import BgeM3SparseEncoder, BM25Encoder
-from core.stores import DocumentRegistry, VectorStore
+from core.generation.pipeline import RAGPipeline
+from core.generation.prompting import SYSTEM_PROMPTS
+from core.ingestion.chunkers.fixed import split_pages_fixed
+from core.ingestion.chunkers.headers import context_header
+from core.ingestion.chunkers.structured import split_structured
+from core.ingestion.ingestor import Ingestor
+from core.retrieval.context import assemble
+from core.retrieval.rerank import Reranker, onnx_cross_encoder
+from core.retrieval.retriever import Retriever
+from core.retrieval.sparse import BgeM3SparseEncoder, BM25Encoder
+from core.storage.registry import DocumentRegistry
+from core.storage.vector_store import VectorStore
 from observability import log
 
 if TYPE_CHECKING:
@@ -29,8 +32,8 @@ if TYPE_CHECKING:
 
     from core.agent.analyst.graph import Analyst
     from core.agent.critic.graph import Critic
-    from core.rerank import Score
-    from core.sparse import SparseEncoder
+    from core.retrieval.rerank import Score
+    from core.retrieval.sparse import SparseEncoder
 
 Reply = TypeVar("Reply")  # the schema a model must fill
 
@@ -83,15 +86,15 @@ def build_registry(s: Settings = default_settings) -> DocumentRegistry:
     return DocumentRegistry(s.data_dir / "vtagent.db", s.collection)
 
 
-def build_pipeline(s: Settings = default_settings) -> RAGPipeline:
+def build_pipeline(s: Settings = default_settings, tenant_id: str | None = None) -> RAGPipeline:
     assembler = None
     if s.chunking == "structured":
         assembler = partial(assemble, budget=s.context_budget_tokens, count_tokens=_token_counter(s))
-    return RAGPipeline(_retriever(s, s.top_k, assembler, CANDIDATES), _llm(s), timeout_s=s.llm_timeout_s,
+    return RAGPipeline(_retriever(s, s.top_k, assembler, CANDIDATES, tenant_id), _llm(s), timeout_s=s.llm_timeout_s,
                        system_prompt=SYSTEM_PROMPTS[s.prompt])
 
 
-def build_analyst(s: Settings = default_settings) -> Analyst:
+def build_analyst(s: Settings = default_settings, tenant_id: str | None = None) -> Analyst:
     from core.agent.analyst.graph import Analyst, AnalystConfig
     from core.agent.analyst.prompts import CHOICE_PROMPT, PICK_PROMPT, SCOPE_PROMPT, Choice, Picked, Scope
 
@@ -112,11 +115,12 @@ def build_analyst(s: Settings = default_settings) -> Analyst:
         return picker.invoke([("system", PICK_PROMPT), ("human", f"{passages}\n\nQuestion: {question}")])
 
     return Analyst(
-        rag=build_pipeline(s),
-        search=_retriever(s, ANALYST_POOL, None, ANALYST_POOL),
-        inside=_retriever(s, s.analyst_passages, None, ANALYST_INSIDE),
-        skim=_retriever(s.model_copy(update={"rerank": False}), s.analyst_sweep_passages, None, s.analyst_sweep_passages),
-        store=_vector_store(s),
+        rag=build_pipeline(s, tenant_id),
+        search=_retriever(s, ANALYST_POOL, None, ANALYST_POOL, tenant_id),
+        inside=_retriever(s, s.analyst_passages, None, ANALYST_INSIDE, tenant_id),
+        skim=_retriever(s.model_copy(update={"rerank": False}), s.analyst_sweep_passages, None,
+                        s.analyst_sweep_passages, tenant_id),
+        store=_vector_store(s, tenant_id),
         sort=sort,
         choose=choose,
         pick=pick,
@@ -129,19 +133,19 @@ def build_analyst(s: Settings = default_settings) -> Analyst:
     )
 
 
-def build_critic(s: Settings = default_settings) -> Critic:
+def build_critic(s: Settings = default_settings, tenant_id: str | None = None) -> Critic:
     """The critic over plain RAG's passages or, with the Analyst on, over the evidence that gathers."""
     from core.agent.critic.graph import Critic, CriticConfig
     from core.agent.critic.prompts import CRITIC_PROMPT, EXTRACT_PROMPT, PLANNER_PROMPT, Plan, Verdict
 
     passage_tokens = s.context_budget_tokens // s.top_k  # a passage found later gets the room one of the first has
     _check_context(s, s.critic_store * passage_tokens, "VTAGENT_CRITIC_STORE")
-    rag = build_pipeline(s)
+    rag = build_pipeline(s, tenant_id)
     judge = _llm(s, max_tokens=CRITIC_MAX_TOKENS)
     return Critic(
         rag=rag,
-        gather=build_analyst(s).gather if s.analyst else rag.retriever.retrieve,
-        search=_retriever(s, s.critic_step_top_k, None, CANDIDATES),
+        gather=build_analyst(s, tenant_id).gather if s.analyst else rag.retriever.retrieve,
+        search=_retriever(s, s.critic_step_top_k, None, CANDIDATES, tenant_id),
         rerank=_reranker(s, s.critic_keep),
         check=_structured(judge, Verdict, CRITIC_PROMPT),
         plan=_structured(judge, Plan, PLANNER_PROMPT),
@@ -152,10 +156,11 @@ def build_critic(s: Settings = default_settings) -> Critic:
     )
 
 
-def build_query_graph(s: Settings = default_settings) -> QueryGraph:
+def build_query_graph(s: Settings = default_settings, tenant_id: str | None = None) -> QueryGraph:
     """The multi-agent graph; its stub coordinator and validator keep the answers of the agent it runs:
-    the critic, the Analyst or the RAG pipeline."""
-    agent = build_critic(s) if s.critic else build_analyst(s) if s.analyst else build_pipeline(s)
+    the critic, the Analyst or the RAG pipeline. With ``tenant_id``, every search sees that tenant's documents only."""
+    agent = (build_critic(s, tenant_id) if s.critic else build_analyst(s, tenant_id) if s.analyst
+             else build_pipeline(s, tenant_id))
     return QueryGraph(agent, max_rounds=MAX_ROUNDS)
 
 
@@ -182,8 +187,8 @@ def _structured(llm: BaseChatModel, schema: type[Reply], prompt: str) -> Callabl
     return ask
 
 
-def _retriever(s: Settings, top_k: int, assembler, candidates: int) -> Retriever:
-    return Retriever(_embedder(s), _vector_store(s), top_k, assemble=assembler, sparse_encoder=sparse_encoder(s),
+def _retriever(s: Settings, top_k: int, assembler, candidates: int, tenant_id: str | None = None) -> Retriever:
+    return Retriever(_embedder(s), _vector_store(s, tenant_id), top_k, assemble=assembler, sparse_encoder=sparse_encoder(s),
                      rerank=_reranker(s, top_k) if s.rerank else None, candidates=candidates)
 
 
@@ -270,11 +275,16 @@ def _embedder(s: Settings) -> Embeddings:
     return OllamaEmbeddings(model=s.embedding_model, base_url=s.ollama_base_url)
 
 
-def _vector_store(s: Settings) -> VectorStore:
+def vector_store(s: Settings = default_settings) -> VectorStore:
+    """The configured collection, every tenant's chunks: for the services, which write and delete them by tenant."""
+    return _vector_store(s)
+
+
+def _vector_store(s: Settings, tenant_id: str | None = None) -> VectorStore:
     s.data_dir.mkdir(parents=True, exist_ok=True)
     sparse_idf = {"none": None, "bm25": True, "bge-m3": False}[s.sparse]  # bge-m3 weights are learned
     return VectorStore(_qdrant(s.qdrant_url, str(s.data_dir / "qdrant")), s.collection, sparse_idf=sparse_idf,
-                       contextual_headers=s.contextual_headers)
+                       contextual_headers=s.contextual_headers, tenant_id=tenant_id)
 
 
 @cache

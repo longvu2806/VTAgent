@@ -5,7 +5,8 @@
 .claude
 data
 doc
-web
+web/node_modules
+web/dist
 tests
 deploy
 reports

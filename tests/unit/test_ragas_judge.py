@@ -5,7 +5,7 @@ import asyncio
 import numpy as np
 import pytest
 
-from core.prompting import NOT_FOUND
+from core.generation.prompting import NOT_FOUND
 from tests.eval.dataset import EvalItem
 from tests.eval.metrics import DEFAULT_PARAMS
 from tests.eval.ragas_judge import (DEFAULT_JUDGE, _embeddings, _factual, _llm, adapt_prompts, build_scorer,

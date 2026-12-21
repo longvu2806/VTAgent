@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TypedDict
 
 from core.models import RetrievedChunk  # LangGraph reads these hints at run time
-from core.retrieval import Retrieval
+from core.retrieval.retriever import Retrieval
 
 
 class AnalystState(TypedDict, total=False):

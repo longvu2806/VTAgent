@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Literal, TypedDict
 from core.models import Answer
 
 if TYPE_CHECKING:
-    from core.pipeline import RAGPipeline
+    from core.generation.pipeline import RAGPipeline
 
 Gate = Literal["accept", "retry", "give_up"]
 

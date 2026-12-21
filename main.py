@@ -8,7 +8,7 @@ from rich.table import Table
 
 from config import settings
 from core.agent_factory import build_ingestor, build_query_graph
-from core.parsing import UnsupportedDocumentError
+from core.ingestion.parsing import UnsupportedDocumentError
 from observability import console, log, setup_logging
 
 

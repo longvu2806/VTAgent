@@ -29,7 +29,9 @@ server (RunPod RTX A5000, standing in for a company's own server) through vLLM; 
 
 Ollama native (`qwen3.5:9b` answers, `qwen3.5:4b` routing/verification, `bge-m3`
 embeddings), Qdrant, SQLite (CLI and evals), PostgreSQL (service), FastAPI, LangGraph (agents under `core/agent/<name>/`: `graph.py`, `state.py`,
-`steps.py`, `prompts.py`; `core/agent_factory.py` wires them from settings).
+`steps.py`, `prompts.py`; `core/agent_factory.py` wires them from settings). Engine packages: `core/ingestion/`
+(ingestor, parsing, metadata, `chunkers/` base · fixed R0 · structured R1 · headers R2), `core/retrieval/`
+(retriever, sparse, rerank, context), `core/generation/` (pipeline, prompting), `core/storage/` (vector_store, registry).
 Qdrant runs embedded under `data/qdrant` until Docker is installed; set
 `VTAGENT_QDRANT_URL` to switch to a server.
 

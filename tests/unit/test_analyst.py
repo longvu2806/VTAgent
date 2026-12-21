@@ -7,10 +7,10 @@ from qdrant_client import QdrantClient
 from core.agent.analyst.graph import Analyst, AnalystConfig
 from core.agent.analyst.prompts import Choice, Picked, Scope
 from core.agent.analyst.tools import in_turn
+from core.generation.pipeline import RAGPipeline
 from core.models import Chunk
-from core.pipeline import RAGPipeline
-from core.retrieval import Retriever
-from core.stores import VectorStore
+from core.retrieval.retriever import Retriever
+from core.storage.vector_store import VectorStore
 
 DOCUMENTS = {
     "Hợp đồng thuê kho": ["Bên thuê là Công ty An Bình.", "Giá thuê là 20 triệu đồng mỗi tháng.", "Thời hạn 12 tháng."],

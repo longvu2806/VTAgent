@@ -5,8 +5,8 @@ from langchain_core.embeddings import DeterministicFakeEmbedding
 from qdrant_client import QdrantClient
 
 from core.models import Chunk
-from core.sparse import BM25Encoder
-from core.stores import CollectionMismatchError, VectorStore
+from core.retrieval.sparse import BM25Encoder
+from core.storage.vector_store import CollectionMismatchError, VectorStore
 
 TEXTS = [f"Điều {i}. Quy định chung về nội dung thứ {i}." for i in range(1, 20)] + [
     "Phạt tiền từ 160.000.000 đồng đến 200.000.000 đồng."]
@@ -121,3 +121,12 @@ def test_deleting_a_version_leaves_other_tenants_alone(client):
 
     assert shared.for_tenant("a").first_chunks() == []
     assert len(shared.for_tenant("b").document_chunks("db")) == len(TEXTS)
+
+
+def test_a_chunk_is_read_by_id_only_by_its_tenant(client):
+    shared = _two_tenants(client)
+    chunk_id = "00000000-0000-0000-0000-000000000003"  # tenant a's
+
+    assert shared.for_tenant("a").get(chunk_id).text == TEXTS[3]
+    assert shared.for_tenant("b").get(chunk_id) is None
+    assert shared.for_tenant("a").get("00000000-0000-0000-0009-000000000000") is None  # no such chunk

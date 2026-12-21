@@ -9,10 +9,10 @@ from qdrant_client import QdrantClient
 
 from core.agent.critic.graph import Critic, CriticConfig
 from core.agent.critic.prompts import Part, Plan, Step, Verdict
+from core.generation.pipeline import RAGPipeline
 from core.models import Chunk, RetrievedChunk
-from core.pipeline import RAGPipeline
-from core.retrieval import Retrieval, Retriever
-from core.stores import VectorStore
+from core.retrieval.retriever import Retrieval, Retriever
+from core.storage.vector_store import VectorStore
 
 PASS = Verdict(coverage=[Part(part="phí", passages=[1])], outcome="pass", keep=[], reason="")
 MISSING = Verdict(coverage=[Part(part="phí", passages=[1]), Part(part="thời hạn", passages=[])], outcome="decompose",

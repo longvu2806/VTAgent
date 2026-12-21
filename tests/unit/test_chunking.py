@@ -1,6 +1,8 @@
 import pytest
 
-from core.chunking import context_header, split_fixed, split_structured
+from core.ingestion.chunkers.fixed import split_fixed
+from core.ingestion.chunkers.headers import context_header
+from core.ingestion.chunkers.structured import split_structured
 from core.models import PageText
 
 WORDS = " ".join(f"w{i}" for i in range(10))

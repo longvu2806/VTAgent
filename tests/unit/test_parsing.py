@@ -4,7 +4,7 @@ import docx
 import pymupdf
 import pytest
 
-from core.parsing import UnsupportedDocumentError, parse
+from core.ingestion.parsing import UnsupportedDocumentError, parse
 
 
 def test_pdf_keeps_page_numbers_and_skips_blank_pages(tmp_path):
