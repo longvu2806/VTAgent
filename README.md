@@ -17,13 +17,18 @@ VTAgent comes in two forms:
 - **Service**: an HTTP API with a web UI that serves several organisations from one machine. It handles
   sign-in, document versions and an ingest queue.
 
-Both run on a laptop with Ollama, and on a GPU server with vLLM.
+The same code runs in two places. Only the model server and a few settings differ:
 
-The design is in `doc/VTAgent_SAD_v1_0.docx`, and the diagrams are in `doc/design/`.
+| | [Personal computer](#1-on-a-personal-computer-ollama) | [Server](#2-on-a-server-vllm--nvidia-gpu) |
+|---|---|---|
+| For | One person or a small team, development, demos | A company: many users at once, kept running |
+| Machine | A laptop or desktop, 32 GB RAM recommended, no GPU needed | Linux with an NVIDIA GPU of 24 GB or more |
+| Models served by | Ollama (`qwen3.5:9b`, `bge-m3`) | vLLM (`Qwen3.6-27B` FP8 on 48 GB, `Qwen3.5-9B` on 24 GB; `bge-m3`) |
+| How to run | Python, or Docker Compose with Ollama on the host | Docker Compose with the GPU file |
 
 ---
 
-## Quickstart (laptop, CLI)
+## Quickstart (personal computer, CLI)
 
 ```bash
 ollama pull qwen3.5:9b && ollama pull bge-m3      # Ollama app running
@@ -33,9 +38,9 @@ python main.py ingest contract.docx appendix.pdf
 python main.py ask "Mức phạt chậm giao hàng là bao nhiêu?"
 ```
 
-This runs the R0 baseline: fixed chunks, dense search and top-5 passages. Qdrant runs embedded under
+This runs the simplest setup: fixed-size chunks, dense search and the top 5 passages. Qdrant runs embedded under
 `data/qdrant`. For the full system, see [Retrieval configurations](#retrieval-configurations) and
-[Agents](#agents). To serve several users, see [Running the service](#running-the-service-on-a-laptop).
+[Agents](#agents). To serve several users, see [the service](#the-service-with-its-web-ui).
 
 ---
 
@@ -59,7 +64,7 @@ core/
     ingestor.py           parse, chunk, embed, store; skips files already indexed
     parsing.py            PDF (pdfplumber) and DOCX → pages of text, without running headers
     metadata.py           document title, number and date
-    chunkers/             base.py · fixed.py (R0) · structured.py (R1) · headers.py (R2)
+    chunkers/             base.py · fixed.py · structured.py · headers.py
   retrieval/              question → passages
     retriever.py          dense / hybrid search, reranking, parent expansion
     sparse.py             BM25 and bge-m3 sparse encoders
@@ -104,8 +109,8 @@ the old one in search. The old file and its record stay.
   evaluation judge, which sees public or synthetic documents only and never runs in the system itself.
 - **Accuracy first.** Latency is measured (p50/p95) but has no ceiling. One LLM call may last at most
   300 s, which stops repetition loops.
-- **One change, one measurement.** Each retrieval step is a setting. Each ablation configuration (R0–R5)
-  is reproducible from settings alone, and gets its own Qdrant collection.
+- **One change, one measurement.** Each retrieval step is a setting that can be switched on alone. Each
+  combination is reproducible from settings alone, and gets its own Qdrant collection.
 - **Building blocks are config-free.** `core/` and `services/` take plain arguments or `*Config`
   dataclasses. Only the two factories and the entry points read `settings`.
 - **Agents are graphs.** Each agent is a LangGraph `StateGraph` whose nodes are methods. What a node
@@ -120,24 +125,24 @@ the old one in search. The old file and its record stay.
 
 ## Retrieval configurations
 
-These are the ablation steps of SAD Table 6.5. Each one is set in `.env`.
+Each retrieval step is switched on in `.env`, one on top of the other:
 
-| Id | Change | Settings |
+| Step | What it does | Settings |
 |---|---|---|
-| R0 | Fixed 400-token chunks, dense search, top-5 | `VTAGENT_CHUNKING=fixed` |
-| R1 | Parent–child chunks along the outline | `VTAGENT_CHUNKING=structured` |
-| R2 | Contextual headers (document title + heading path), embedded with each chunk | `VTAGENT_CONTEXTUAL_HEADERS=true` |
-| R3 | BM25 sparse vectors, fused with dense by RRF (40 + 40 candidates) | `VTAGENT_SPARSE=bm25` (R3′: `bge-m3`) |
-| R4 | Cross-encoder reranking, 40 → top-k | `VTAGENT_RERANK=true` |
-| R5 | Claim checking and a second retrieval round | `VTAGENT_CRITIC=true` (see [Agents](#agents)) |
+| Baseline | Fixed 400-token chunks, dense search, top 5 | `VTAGENT_CHUNKING=fixed` |
+| Structured chunks | Parent–child chunks along the document's outline | `VTAGENT_CHUNKING=structured` |
+| Contextual headers | Document title + heading path, embedded with each chunk | `VTAGENT_CONTEXTUAL_HEADERS=true` |
+| Hybrid search | BM25 sparse vectors, fused with dense by RRF (40 + 40 candidates) | `VTAGENT_SPARSE=bm25` (or `bge-m3` sparse weights) |
+| Reranking | Cross-encoder reranking, 40 → top-k | `VTAGENT_RERANK=true` |
+| Answer checking | The critic checks the draft and may search again | `VTAGENT_CRITIC=true` (see [Agents](#agents)) |
 
 - **Collections:** chunking, headers and the sparse type change the index. Give each combination its own
-  `VTAGENT_COLLECTION`, for example `vtagent_docs_r3_headers`, and ingest again. A collection built for
+  `VTAGENT_COLLECTION`, for example `vtagent_docs_hybrid_headers`, and ingest again. A collection built for
   another configuration is refused with an error, instead of returning wrong results. Reranking and the
   agents work at question time, so they reuse the collection.
 - **First use downloads models:**
-  - R4 downloads the reranker `onnx-community/bge-reranker-v2-m3-ONNX` int8 (571 MB).
-  - R3′ downloads the bge-m3 sparse model (about 600 MB).
+  - Reranking downloads the reranker `onnx-community/bge-reranker-v2-m3-ONNX` int8 (571 MB).
+  - `VTAGENT_SPARSE=bge-m3` downloads the bge-m3 sparse model (about 600 MB).
 
   Both run on the CPU with onnxruntime. Afterwards, set `HF_HUB_OFFLINE=1` and `BGE_M3_LITE_OFFLINE=1`.
 - **Answer prompt:** `VTAGENT_PROMPT=v2` is the default (`core/generation/prompting.py`).
@@ -147,9 +152,9 @@ These are the ablation steps of SAD Table 6.5. Each one is set in `.env`.
 | Function | File | Method |
 |---|---|---|
 | `Piece` | `core/ingestion/chunkers/base.py` | What every chunker returns: text, page, section path, parent |
-| `split_pages_fixed` | `core/ingestion/chunkers/fixed.py` | Fixed token windows (R0) |
-| `split_structured` | `core/ingestion/chunkers/structured.py` | Parents and children along the document's outline (R1). Recognises legal articles, clauses and points, and numbered and markdown headings. Falls back to 300-token windows when no structure is found |
-| `context_header` | `core/ingestion/chunkers/headers.py` | The R2 header `[document › Chương … › Điều … › Khoản …]`, trimmed to a token limit while keeping every number |
+| `split_pages_fixed` | `core/ingestion/chunkers/fixed.py` | Fixed token windows |
+| `split_structured` | `core/ingestion/chunkers/structured.py` | Parents and children along the document's outline. Recognises legal articles, clauses and points, and numbered and markdown headings. Falls back to 300-token windows when no structure is found |
+| `context_header` | `core/ingestion/chunkers/headers.py` | The contextual header `[document › Chương … › Điều … › Khoản …]`, trimmed to a token limit while keeping every number |
 
 ---
 
@@ -167,15 +172,16 @@ to that graph.
 
 ---
 
-## Running on a laptop
+## 1. On a personal computer (Ollama)
 
-Reference machine: Ryzen 7 8845HS with a Radeon 780M iGPU and 32 GB RAM. All commands run from the
-repository root, with the virtual environment active.
+A laptop or desktop on Windows, macOS or Linux. Ollama serves the models on the CPU or a built-in GPU; it was
+developed on a Ryzen 7 8845HS with a Radeon 780M iGPU and 32 GB RAM. All commands run from the repository root,
+with the virtual environment active (on macOS and Linux: `source .venv/bin/activate`).
 
 ### Prerequisites
 
-1. **Ollama:** install the app, then pull the models. Enable the iGPU and an 8k context, and restart Ollama
-   afterwards.
+1. **Ollama:** install the app, then pull the models. On Windows with an AMD iGPU, enable it and an 8k
+   context, then restart Ollama.
 
    ```bash
    ollama pull qwen3.5:9b
@@ -198,7 +204,8 @@ repository root, with the virtual environment active.
 4. **Offline from then on:** the first run downloads the bge-m3 tokenizer. Afterwards, set
    `HF_HUB_OFFLINE=1`.
 
-To run the full system on the laptop (R4 + R2, critic + Analyst, 10 passages), put this in `.env`:
+To run the full system (structured chunks, contextual headers, hybrid search, reranking, critic + Analyst,
+10 passages), put this in `.env`:
 
 ```bash
 VTAGENT_CHUNKING=structured
@@ -233,10 +240,10 @@ python main.py ask "Mức phạt chậm giao hàng là bao nhiêu?"
     tài liệu đã nạp."*
   - Each `ask` is independent.
 
-### Running the service on a laptop
+### The service, with its web UI
 
 The service needs a **Qdrant server**, because the API and the worker share it. It also needs a
-**PostgreSQL** database. Ollama stays on the host.
+**PostgreSQL** database. Ollama keeps serving the models.
 
 1. **Qdrant**, with Docker:
 
@@ -305,27 +312,124 @@ Sessions are HttpOnly cookies, or `Authorization: Bearer <token>` for scripts.
 
 ### With Docker Compose
 
-`docker-compose.yml` runs Qdrant, PostgreSQL, the API (with the web UI) and the worker. The models come
-from Ollama on the host. Only the API is published, on 127.0.0.1 unless `API_BIND` says otherwise.
+Instead of steps 1, 2, 4 and 5 above, Docker can run Qdrant, PostgreSQL, the API (with the web UI) and the worker. The
+models still come from Ollama on the computer itself (Docker Desktop reaches it through `host.docker.internal`).
 
 ```bash
-# .env: POSTGRES_PASSWORD (letters and digits), plus the VTAGENT_* configuration
+# .env: POSTGRES_PASSWORD (letters and digits), plus the VTAGENT_* configuration above
 docker compose up -d --build
 docker compose run --rm api python main_api.py create-tenant vinh-tam "Vĩnh Tâm" admin@vinhtam.vn
 docker compose logs -f worker
 ```
 
-**On a GPU server** (NVIDIA Container Toolkit), `docker-compose.gpu.yml` adds two things:
+---
 
-- vLLM, serving Qwen3.6-27B FP8 and bge-m3.
-- The settings of the measured configuration, with the reranker on CUDA.
+## 2. On a server (vLLM + NVIDIA GPU)
+
+On a server, vLLM serves the models on the GPU instead of Ollama, and the reranker runs on the GPU too.
+`docker-compose.gpu.yml` adds these to the services of `docker-compose.yml`. It also sets the configuration that
+was measured: every retrieval step, critic + Analyst, 10 passages.
+
+| Needs | |
+|---|---|
+| OS | Linux (Ubuntu 22.04 or 24.04) |
+| GPU | NVIDIA, 48 GB for Qwen3.6-27B FP8 (RTX A6000, L40S), or 24 GB for Qwen3.5-9B (RTX A5000, RTX 4090) |
+| Software | NVIDIA driver for CUDA 12.8+, Docker Engine with the Compose plugin, NVIDIA Container Toolkit |
+| Disk | About 100 GB: 55 GB of models for the 27B, plus the documents and the index |
+| Network | Internet only for the first start, to download the images and the models |
+
+### Steps
+
+1. **Check that Docker sees the GPU:**
+
+   ```bash
+   docker run --rm --gpus all ubuntu nvidia-smi
+   ```
+
+2. **Get the code:**
+
+   ```bash
+   git clone https://github.com/longvu2806/VTAgent.git && cd VTAgent
+   ```
+
+3. **Write `.env`.** Start from `.env.example`. The model settings are fixed by the compose file; what is left
+   is the server's own:
+
+   ```bash
+   POSTGRES_PASSWORD=<random letters and digits>
+   VTAGENT_PUBLIC_BASE_URL=https://vtagent.example.vn   # the address users open; https turns on Secure cookies
+   VTAGENT_ALLOW_SIGNUP=false                           # a company lets in only the people it adds
+   # VTAGENT_GOOGLE_CLIENT_ID=… / VTAGENT_GOOGLE_CLIENT_SECRET=…   # optional Google sign-in
+   ```
+
+   On a 24 GB card, add the smaller model and its memory shares:
+
+   ```bash
+   LLM_MODEL=Qwen/Qwen3.5-9B
+   LLM_MEMORY=0.70
+   MAX_LEN=16384
+   MAX_SEQS=32
+   ```
+
+4. **Start.** The first start downloads the images and the models, which takes a while. The vLLM servers start
+   one after the other, and the API waits for them.
+
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+   docker compose -f docker-compose.yml -f docker-compose.gpu.yml ps        # wait until all are healthy
+   docker compose -f docker-compose.yml -f docker-compose.gpu.yml logs -f vllm-llm
+   ```
+
+5. **Check:**
+   - `curl http://127.0.0.1:8080/api/v1/auth/providers` answers.
+   - `nvidia-smi` shows the two vLLM processes.
+
+6. **Create the first organisation and its administrator:**
+
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.gpu.yml run --rm api \
+     python main_api.py create-tenant vinh-tam "Vĩnh Tâm" admin@vinhtam.vn
+   ```
+
+7. **Let users in over HTTPS.** The API listens on 127.0.0.1:8080 only. Put a reverse proxy with a TLS
+   certificate in front of it (Caddy, or nginx), on the address of `VTAGENT_PUBLIC_BASE_URL`. Qdrant and
+   PostgreSQL hold confidential data and stay inside the compose network: never publish them.
+
+8. **Go offline.** Once the models are downloaded, set `HF_HUB_OFFLINE=1` in `.env` and run step 4's `up -d`
+   again. From then on, nothing leaves the server.
+
+To shorten the commands, put `COMPOSE_FILE=docker-compose.yml:docker-compose.gpu.yml` in `.env`. Plain
+`docker compose …` then uses both files.
+
+### Running it
+
+| Task | Command (with `COMPOSE_FILE` set) |
+|---|---|
+| Update to a new version | `git pull && docker compose up -d --build` (the database schema is migrated at start) |
+| Follow the indexing | `docker compose logs -f worker` |
+| Back up | `docker compose exec postgres pg_dump -U vtagent vtagent > vtagent.sql`, plus the volumes `blobs` (original files) and `qdrant_storage` (the index, which can also be rebuilt from the files) |
+| Stop / start | `docker compose stop` / `docker compose start` (the data stays in the volumes) |
+
+### Without Docker
+
+Some hosts cannot run Docker. A RunPod pod, for example, is itself a container. There, `deploy/runpod/setup.sh`
+installs vLLM and Qdrant, and `deploy/runpod/start.sh` starts them as processes on 127.0.0.1:
+- Qdrant on port 6333.
+- The answer model on port 8000.
+- bge-m3 on port 8002.
+
+The CLI and the evaluations need nothing more (see [Benchmark on a rented GPU](#benchmark-on-a-rented-gpu-runpod)).
+For the service, also install PostgreSQL. Then run `main_api.py serve` and `main_worker.py` with these
+settings:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+VTAGENT_MODEL_SERVER=openai
+VTAGENT_LLM_BASE_URL=http://127.0.0.1:8000/v1
+VTAGENT_EMBEDDING_BASE_URL=http://127.0.0.1:8002/v1
+VTAGENT_LLM_MODEL=Qwen/Qwen3.5-9B
+VTAGENT_EMBEDDING_MODEL=BAAI/bge-m3
+VTAGENT_RERANK_DEVICE=cuda
 ```
-
-The first start downloads about 55 GB of models into the `hf-cache` volume. Afterwards, set
-`HF_HUB_OFFLINE=1`.
 
 ---
 
@@ -347,14 +451,16 @@ specified in [tests/eval/METRICS.md](tests/eval/METRICS.md).
 
 ```bash
 # Phase 1: answer every question (needs Ollama and Qdrant). Rerun the same command to resume.
-python -m tests.eval.generate data/test/luat_gtdb_2008_eval100.csv --name r4_dev --limit 10
+python -m tests.eval.generate data/archive/datasets/dev/2026-11-24_ordinary_dev_99q.csv --name r4_dev --limit 10
 
 # Phase 2: score and write report_<time>.md and scores_<time>.csv
 python -m tests.eval.score data/eval_runs/r4_dev --skip ragas            # code metrics: free, offline
 python -m tests.eval.score data/eval_runs/r4_dev                         # + RAGAS with an LLM judge
 ```
 
-- **Datasets:** each dataset is a CSV whose columns are documented in `tests/eval/dataset.py`. The documents
+- **Datasets:** `data/README.md` maps them. The final benchmark is `data/benchmark/final_150.csv` (150 questions
+  drawn from the unused test sets; see `data/benchmark/README.md`); older sets are under `data/archive/datasets/`.
+  Each dataset is a CSV whose columns are documented in `tests/eval/dataset.py`. The documents
   named in its `doc` column are ingested before the first question. The test sets stay unused until the
   configuration is final.
 - **Run output:** `data/eval_runs/<name>/` holds the answers, citations, the passages as the model read them
@@ -374,7 +480,8 @@ container and usually cannot run Docker, so `deploy/runpod/` starts the same ser
 
 1. Create a pod with the RTX A5000, a PyTorch template with Python 3.11+ and a CUDA 12.8+ driver. Attach a
    network volume of about 60 GB at `/workspace`.
-2. Clone the repository into `/workspace`, then copy `data/test/` from the laptop. It is not in git.
+2. Clone the repository into `/workspace`, then copy `data/benchmark/`, `data/corpus/` and `data/archive/datasets/`
+   from your computer. They are not in git.
 3. On the pod:
 
    ```bash
@@ -385,4 +492,4 @@ container and usually cannot run Docker, so `deploy/runpod/` starts the same ser
 
    To use another model, run `LLM_MODEL=<hf id> bash deploy/runpod/start.sh`. A 27B model needs a
    pre-quantized checkpoint to fit in 24 GB. Logs are in `/workspace/logs/`.
-4. Download `results.tgz`, unpack it into `data/`, **stop the pod**, then score each run on the laptop.
+4. Download `results.tgz`, unpack it into `data/`, **stop the pod**, then score each run on your computer.
