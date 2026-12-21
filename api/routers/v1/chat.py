@@ -5,23 +5,25 @@ from __future__ import annotations
 import asyncio
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 
 from api import stream
 from api.deps import identity, services
-from api.schemas import (AnswerOut, CitationOut, ConversationDetail, ConversationOut, NewConversation, PassageOut,
-                         Question, TurnIn, TurnOut)
+from api.schemas import (AnswerOut, CitationOut, ConversationChange, ConversationDetail, ConversationOut, ConversationPage,
+                         NewConversation, PassageOut, Question, TrashedConversationOut, TurnIn, TurnOut)
 from core.models import Answer
 from observability import log
 from services.auth.store import Identity
 from services.chat.limits import Busy
-from services.chat.service import ChatError
+from services.chat.service import ChatError, NotFound
+from services.chat.store import Conversation
 from services.container import Services
 
 router = APIRouter()
 FAILED = "Đã có lỗi khi xử lý câu hỏi. Chi tiết nằm trong log của máy chủ."
+PAGE_SIZE = 10  # conversations per page of the list
 
 
 def _citations(answer: Answer) -> list[CitationOut]:
@@ -62,7 +64,7 @@ async def ask_streaming(conversation_id: UUID, body: TurnIn, who: Identity = Dep
 
     def run() -> None:
         try:
-            put(stream.start(str(conversation_id)))
+            put(stream.start())
             _, turn_id, answer, latency_ms = svc.chat.ask(who, body.question, conversation_id,
                                                           on_stage=lambda node: put(stream.stage(node)))
             turn = {"id": str(turn_id), "answer": answer.text, "status": stream.status(answer.text),
@@ -97,10 +99,35 @@ async def passage(chunk_id: str, who: Identity = Depends(identity), svc: Service
                       text=chunk.text, context=chunk.parent_text or chunk.text)
 
 
-@router.get("/conversations", response_model=list[ConversationOut])
-def conversations(who: Identity = Depends(identity), svc: Services = Depends(services)) -> list[ConversationOut]:
-    return [ConversationOut(id=c.id, title=c.title, created_at=c.created_at, updated_at=c.updated_at)
-            for c in svc.chat.conversations(who)]
+def _out(c: Conversation) -> ConversationOut:
+    return ConversationOut(id=c.id, title=c.title, created_at=c.created_at, updated_at=c.updated_at, pinned=c.pinned)
+
+
+@router.get("/conversations", response_model=ConversationPage)
+def conversations(page: int = Query(1, ge=1), who: Identity = Depends(identity),
+                  svc: Services = Depends(services)) -> ConversationPage:
+    """The asker's conversations, PAGE_SIZE at a time: pinned first, then the most recently used."""
+    items, total = svc.chat.conversations(who, (page - 1) * PAGE_SIZE, PAGE_SIZE)
+    return ConversationPage(items=[_out(c) for c in items], page=page, pages=max(1, -(-total // PAGE_SIZE)), total=total)
+
+
+@router.patch("/conversations/{conversation_id}", response_model=ConversationOut)
+def change(conversation_id: UUID, body: ConversationChange, who: Identity = Depends(identity),
+           svc: Services = Depends(services)) -> ConversationOut:
+    """Renames or pins (or unpins) a conversation."""
+    try:
+        c = None
+        if body.title is not None:
+            c = svc.chat.rename(who, conversation_id, body.title)
+        if body.pinned is not None:
+            c = svc.chat.pin(who, conversation_id, body.pinned)
+        if c is None:
+            raise ChatError("nothing to change")
+    except NotFound as e:
+        raise HTTPException(404, str(e)) from e
+    except ChatError as e:
+        raise HTTPException(400, str(e)) from e
+    return _out(c)
 
 
 @router.get("/conversations/{conversation_id}", response_model=ConversationDetail)
@@ -119,7 +146,36 @@ def conversation(conversation_id: UUID, who: Identity = Depends(identity),
 
 @router.delete("/conversations/{conversation_id}", status_code=204)
 def delete(conversation_id: UUID, who: Identity = Depends(identity), svc: Services = Depends(services)) -> None:
+    """Moves the conversation to the trash, from which it can be restored."""
     try:
-        svc.chat.delete(who, conversation_id)
+        svc.chat.trash(who, conversation_id)
     except ChatError as e:
         raise HTTPException(404, str(e)) from e
+
+
+@router.get("/trash/conversations", response_model=list[TrashedConversationOut])
+def trash(who: Identity = Depends(identity), svc: Services = Depends(services)) -> list[TrashedConversationOut]:
+    return [TrashedConversationOut(**_out(c).model_dump(), deleted_at=c.deleted_at,
+                                   purge_at=c.deleted_at + svc.chat.purge_after) for c in svc.chat.trashed(who)]
+
+
+@router.post("/trash/conversations/{conversation_id}/restore", response_model=ConversationOut)
+def restore(conversation_id: UUID, who: Identity = Depends(identity), svc: Services = Depends(services)) -> ConversationOut:
+    try:
+        return _out(svc.chat.restore(who, conversation_id))
+    except ChatError as e:
+        raise HTTPException(404, str(e)) from e
+
+
+@router.delete("/trash/conversations/{conversation_id}", status_code=204)
+def purge(conversation_id: UUID, who: Identity = Depends(identity), svc: Services = Depends(services)) -> None:
+    """Deletes a conversation of the trash for good."""
+    try:
+        svc.chat.purge(who, conversation_id)
+    except ChatError as e:
+        raise HTTPException(404, str(e)) from e
+
+
+@router.delete("/trash/conversations", status_code=204)
+def empty_trash(who: Identity = Depends(identity), svc: Services = Depends(services)) -> None:
+    svc.chat.purge(who)

@@ -112,6 +112,20 @@ export interface ConversationOut {
   title: string;
   created_at: string;
   updated_at: string;
+  pinned: boolean;
+}
+
+/** One page of the conversation list: pinned first, then the most recently used. */
+export interface ConversationPage {
+  items: ConversationOut[];
+  page: number;
+  pages: number;
+  total: number;
+}
+
+export interface TrashedConversation extends ConversationOut {
+  deleted_at: string;
+  purge_at: string;
 }
 
 export interface ConversationDetail extends ConversationOut {

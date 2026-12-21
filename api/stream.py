@@ -7,6 +7,7 @@ shown as if it were the answer."""
 from __future__ import annotations
 
 import json
+import uuid
 
 from core.generation.prompting import NOT_FOUND
 
@@ -23,8 +24,10 @@ def sse(chunk: dict) -> str:
     return f"data: {json.dumps(chunk, ensure_ascii=False, default=str)}\n\n"
 
 
-def start(turn_hint: str) -> list[dict]:
-    return [{"type": "start", "messageId": turn_hint}]
+def start() -> list[dict]:
+    """A new assistant message. Its id must be new for every answer: the UI updates a message that has the id of
+    one it already shows, so an id shared by the answers of one conversation overwrote the previous answer."""
+    return [{"type": "start", "messageId": uuid.uuid4().hex}]
 
 
 def stage(node: str) -> list[dict]:

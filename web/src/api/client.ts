@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   ConversationDetail,
   ConversationOut,
+  ConversationPage,
   DocumentDetail,
   DocumentOut,
   JobOut,
@@ -11,6 +12,7 @@ import type {
   MemberOut,
   PassageOut,
   Role,
+  TrashedConversation,
 } from "./types";
 
 export const API = "/api/v1";
@@ -185,8 +187,12 @@ export const usePassage = (chunkId: string | undefined) =>
   });
 
 // Conversations
-export const useConversations = () =>
-  useQuery({ queryKey: ["conversations"], queryFn: () => api<ConversationOut[]>("/conversations") });
+export const useConversations = (page: number) =>
+  useQuery({
+    queryKey: ["conversations", "page", page],
+    queryFn: () => api<ConversationPage>(`/conversations?page=${page}`),
+    placeholderData: (previous) => previous, // the old page stays while the next one loads
+  });
 
 export const useConversation = (id: string) =>
   useQuery({ queryKey: ["conversations", id], queryFn: () => api<ConversationDetail>(`/conversations/${id}`) });
@@ -199,10 +205,47 @@ export function useCreateConversation() {
   });
 }
 
+/** Renames, pins or unpins. */
+export function useUpdateConversation() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...change }: { id: string; title?: string; pinned?: boolean }) =>
+      api<ConversationOut>(`/conversations/${id}`, { method: "PATCH", body: JSON.stringify(change) }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["conversations"] }),
+  });
+}
+
+/** Moves a conversation to the trash. */
 export function useDeleteConversation() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => api<void>(`/conversations/${id}`, { method: "DELETE" }),
-    onSuccess: () => client.invalidateQueries({ queryKey: ["conversations"] }),
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: ["conversations"] });
+      client.invalidateQueries({ queryKey: ["trash"] });
+    },
   });
 }
+
+// The trash: deleted conversations, kept until restored or deleted for good
+export const useTrash = () =>
+  useQuery({ queryKey: ["trash"], queryFn: () => api<TrashedConversation[]>("/trash/conversations") });
+
+function useTrashMutation<T>(request: (arg: T) => Promise<unknown>) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: request,
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: ["trash"] });
+      client.invalidateQueries({ queryKey: ["conversations"] });
+    },
+  });
+}
+
+export const useRestoreConversation = () =>
+  useTrashMutation((id: string) => api<ConversationOut>(`/trash/conversations/${id}/restore`, { method: "POST" }));
+
+export const usePurgeConversation = () =>
+  useTrashMutation((id: string) => api<void>(`/trash/conversations/${id}`, { method: "DELETE" }));
+
+export const useEmptyTrash = () => useTrashMutation(() => api<void>("/trash/conversations", { method: "DELETE" }));

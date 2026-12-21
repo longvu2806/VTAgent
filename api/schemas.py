@@ -140,6 +140,12 @@ class NewConversation(BaseModel):
     title: str = Field("", max_length=200)
 
 
+class ConversationChange(BaseModel):
+    """What to change; a field left out stays as it is."""
+    title: str | None = Field(None, max_length=200)
+    pinned: bool | None = None
+
+
 class TurnIn(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
 
@@ -158,6 +164,19 @@ class ConversationOut(BaseModel):
     title: str
     created_at: datetime
     updated_at: datetime
+    pinned: bool = False
+
+
+class ConversationPage(BaseModel):
+    items: list[ConversationOut]
+    page: int  # from 1
+    pages: int  # at least 1
+    total: int
+
+
+class TrashedConversationOut(ConversationOut):
+    deleted_at: datetime
+    purge_at: datetime  # when it is deleted for good
 
 
 class TurnOut(BaseModel):

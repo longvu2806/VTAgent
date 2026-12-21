@@ -5,11 +5,12 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable
+from datetime import timedelta
 from typing import TYPE_CHECKING
 from uuid import UUID
 
 from services.chat.progress import stages
-from services.chat.store import ChatStore, Conversation, Turn
+from services.chat.store import ChatStore, Conversation, Turn, tidy
 
 if TYPE_CHECKING:
     from core.agent import Agent
@@ -20,13 +21,24 @@ if TYPE_CHECKING:
     from services.db import Database
 
 
+TIDY_EVERY_S = 3600  # how often unused conversations go to the trash and old ones leave it
+
+
 class ChatError(Exception):
     """The request was refused; the message is safe to show."""
 
 
+class NotFound(ChatError):
+    """No such conversation of the asker's (or none in the trash)."""
+
+
 class ChatService:
-    def __init__(self, db: Database, agent_for: Callable[[str], Agent], vectors: VectorStore, limits: QuestionLimits):
+    def __init__(self, db: Database, agent_for: Callable[[str], Agent], vectors: VectorStore, limits: QuestionLimits,
+                 trash_after: timedelta, purge_after: timedelta):
         self.db = db
+        self.trash_after = trash_after  # unused this long, a conversation goes to the trash (unless pinned)
+        self.purge_after = purge_after  # in the trash this long, it is deleted for good
+        self._tidied_at = float("-inf")
         self.limits = limits  # questions running at once, per person and in all
         self.agent_for = agent_for  # tenant -> its agent, whose every search sees that tenant only
         self.vectors = vectors  # the shared collection; passages are read through a view of one tenant
@@ -67,22 +79,70 @@ class ChatService:
         """A passage of the asker's tenant, to show a citation; None for anyone else's."""
         return self.vectors.for_tenant(who.tenant_id).get(chunk_id)
 
-    def conversations(self, who: Identity) -> list[Conversation]:
+    def conversations(self, who: Identity, offset: int, limit: int) -> tuple[list[Conversation], int]:
+        """A page of the asker's conversations, pinned first, and how many there are."""
+        self._tidy_if_due()
         with self.db.transaction() as conn:
-            return ChatStore(conn, who.tenant_id, who.user_id).conversations()
+            return ChatStore(conn, who.tenant_id, who.user_id).page(offset, limit)
 
     def turns(self, who: Identity, conversation_id: UUID) -> tuple[Conversation, list[Turn]]:
         with self.db.transaction() as conn:
             chats = ChatStore(conn, who.tenant_id, who.user_id)
-            conversation = next((c for c in chats.conversations() if c.id == conversation_id), None)
+            conversation = chats.get(conversation_id)
             if conversation is None:
-                raise ChatError("no such conversation")
+                raise NotFound("no such conversation")
             return conversation, chats.turns(conversation_id)
 
-    def delete(self, who: Identity, conversation_id: UUID) -> None:
+    def rename(self, who: Identity, conversation_id: UUID, title: str) -> Conversation:
+        if not title.strip():
+            raise ChatError("the title is empty")
+        return self._change(who, conversation_id, lambda chats: chats.rename(conversation_id, title))
+
+    def pin(self, who: Identity, conversation_id: UUID, pinned: bool) -> Conversation:
+        return self._change(who, conversation_id, lambda chats: chats.pin(conversation_id, pinned))
+
+    def trash(self, who: Identity, conversation_id: UUID) -> None:
         with self.db.transaction() as conn:
-            if not ChatStore(conn, who.tenant_id, who.user_id).delete(conversation_id):
-                raise ChatError("no such conversation")
+            if not ChatStore(conn, who.tenant_id, who.user_id).trash(conversation_id):
+                raise NotFound("no such conversation")
+
+    def trashed(self, who: Identity) -> list[Conversation]:
+        self._tidy_if_due()
+        with self.db.transaction() as conn:
+            return ChatStore(conn, who.tenant_id, who.user_id).trashed()
+
+    def restore(self, who: Identity, conversation_id: UUID) -> Conversation:
+        with self.db.transaction() as conn:
+            chats = ChatStore(conn, who.tenant_id, who.user_id)
+            if not chats.restore(conversation_id):
+                raise NotFound("no such conversation in the trash")
+            return chats.get(conversation_id)
+
+    def purge(self, who: Identity, conversation_id: UUID | None = None) -> int:
+        """Deletes for good one conversation of the trash, or the whole trash."""
+        with self.db.transaction() as conn:
+            n = ChatStore(conn, who.tenant_id, who.user_id).purge(conversation_id)
+        if conversation_id is not None and n == 0:
+            raise NotFound("no such conversation in the trash")
+        return n
+
+    def tidy(self) -> tuple[int, int]:
+        """Every user's unused conversations to the trash, and old ones out of it, now."""
+        with self.db.transaction() as conn:
+            done = tidy(conn, self.trash_after, self.purge_after)
+        self._tidied_at = time.monotonic()
+        return done
+
+    def _tidy_if_due(self) -> None:
+        if time.monotonic() - self._tidied_at >= TIDY_EVERY_S:
+            self.tidy()
+
+    def _change(self, who: Identity, conversation_id: UUID, change) -> Conversation:
+        with self.db.transaction() as conn:
+            chats = ChatStore(conn, who.tenant_id, who.user_id)
+            if not change(chats):
+                raise NotFound("no such conversation")
+            return chats.get(conversation_id)
 
     def _agent(self, tenant_id: str) -> Agent:
         """One agent per tenant, built at its first question. The models and the reranker inside are shared."""

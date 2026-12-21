@@ -11,7 +11,8 @@ import { chatFor } from "./chats";
 import { Composer } from "./Composer";
 
 export function ChatView() {
-  const { conversationId } = useParams({ from: "/c/$conversationId" });
+  // Not `from: "/c/$conversationId"`: under the app layout the route's id is not its path, and a wrong id throws.
+  const { conversationId } = useParams({ strict: false }) as { conversationId: string };
   const chat = chatFor(conversationId);
   const { messages, sendMessage, status, stop, error, regenerate, setMessages } = useChat({ chat });
   const { data: detail, isError: missing, isFetching } = useConversation(conversationId);

@@ -1,7 +1,7 @@
 """The HTTP API end to end: sign-in, tenant walls, upload, asking, Google (PostgreSQL, fakes for models and Google)."""
 
 import io
-from datetime import timedelta
+from datetime import datetime, timedelta
 from urllib.parse import parse_qs, urlparse
 
 import docx
@@ -69,7 +69,8 @@ def app(db, tmp_path, vectors):
     svc = Services(db=db, auth=AuthService(db, timedelta(hours=1), allow_signup=True),
                    documents=DocumentService(db, LocalBlobStore(tmp_path / "blobs"), vectors, max_bytes=2**20,
                                              quota_bytes=10 * 2**20, total_bytes=100 * 2**20),
-                   chat=ChatService(db, FakeGraph, vectors, QuestionLimits(per_user=2, total=16)),
+                   chat=ChatService(db, FakeGraph, vectors, QuestionLimits(per_user=2, total=16), timedelta(days=30),
+                                    timedelta(days=30)),
                    google=FakeGoogle(GoogleIdentity("g-1", "lan@vinhtam.vn", True, "Lan")),
                    signin=SignInThrottle(lock_s=7 * 60, clock=lambda: NOW[0]), signin_limits=(5, 20), secure_cookies=False)
     return create_app(svc)
@@ -189,6 +190,15 @@ def _events(response) -> list[dict]:
     return [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: {")]
 
 
+def test_each_answer_of_a_conversation_is_a_new_message(app):
+    """The UI updates a message whose id it already shows: a repeated id made the second answer overwrite the first."""
+    a = _client(app)
+    conversation = a.post("/api/v1/conversations", json={"title": "Phạt"}).json()
+    ids = [_events(a.post(f"/api/v1/conversations/{conversation['id']}/turns", json={"question": q}))[0]["messageId"]
+           for q in ("Mức phạt?", "Thời hạn?")]
+    assert len(set(ids)) == 2 and conversation["id"] not in ids
+
+
 def test_a_streamed_answer_sends_the_answer_its_citations_and_the_turn(app):
     a = _client(app)
     conversation = a.post("/api/v1/conversations", json={"title": "Phạt"}).json()
@@ -297,3 +307,67 @@ def test_every_response_carries_the_security_headers(app):
     headers = TestClient(app).get("/api/v1/auth/providers").headers
     assert "frame-ancestors 'none'" in headers["content-security-policy"]
     assert headers["x-content-type-options"] == "nosniff" and headers["x-frame-options"] == "DENY"
+
+
+def _conversations(client, n) -> list[str]:
+    return [client.post("/api/v1/conversations", json={"title": f"Hội thoại {i}"}).json()["id"] for i in range(n)]
+
+
+def test_conversations_come_ten_a_page_with_pinned_ones_first(app):
+    a = _client(app)
+    ids = _conversations(a, 12)  # the last created is the most recent
+    first = a.get("/api/v1/conversations").json()
+    assert (len(first["items"]), first["page"], first["pages"], first["total"]) == (10, 1, 2, 12)
+    assert [c["id"] for c in a.get("/api/v1/conversations?page=2").json()["items"]] == [ids[1], ids[0]]
+
+    assert a.patch(f"/api/v1/conversations/{ids[0]}", json={"pinned": True}).json()["pinned"] is True
+    assert a.get("/api/v1/conversations").json()["items"][0]["id"] == ids[0]  # from page 2 to the top
+    a.patch(f"/api/v1/conversations/{ids[0]}", json={"pinned": False})
+    assert a.get("/api/v1/conversations?page=2").json()["items"][-1]["id"] == ids[0]
+
+
+def test_a_conversation_is_renamed_only_by_its_owner(app):
+    a, b = _client(app), _client(app, "boss@hoaminh.vn")
+    [c] = _conversations(a, 1)
+    assert a.patch(f"/api/v1/conversations/{c}", json={"title": "  Phạt   chậm giao hàng "}).json()["title"] == "Phạt chậm giao hàng"
+    assert a.patch(f"/api/v1/conversations/{c}", json={"title": "  "}).status_code == 400
+    assert b.patch(f"/api/v1/conversations/{c}", json={"title": "Của tôi"}).status_code == 404
+
+
+def test_a_deleted_conversation_waits_in_the_trash_until_restored_or_purged(app):
+    a, b = _client(app), _client(app, "boss@hoaminh.vn")
+    first, second, third = _conversations(a, 3)
+    for c in (first, second, third):
+        assert a.delete(f"/api/v1/conversations/{c}").status_code == 204
+
+    trash = a.get("/api/v1/trash/conversations").json()
+    assert [t["id"] for t in trash] == [third, second, first] and a.get("/api/v1/conversations").json()["total"] == 0
+    deleted, purged = (datetime.fromisoformat(trash[0][k]) for k in ("deleted_at", "purge_at"))
+    assert purged - deleted == timedelta(days=30)
+    assert a.get(f"/api/v1/conversations/{first}").status_code == 404  # not opened from the trash
+    assert a.post(f"/api/v1/conversations/{first}/turns", json={"question": "Tiếp?"}).text.count("no such conversation") == 1
+    assert b.get("/api/v1/trash/conversations").json() == []  # nor seen by anyone else
+    assert b.post(f"/api/v1/trash/conversations/{first}/restore").status_code == 404
+
+    assert a.post(f"/api/v1/trash/conversations/{first}/restore").json()["id"] == first
+    assert a.get(f"/api/v1/conversations/{first}").status_code == 200
+    assert a.delete(f"/api/v1/trash/conversations/{second}").status_code == 204
+    assert [t["id"] for t in a.get("/api/v1/trash/conversations").json()] == [third]
+    assert a.delete("/api/v1/trash/conversations").status_code == 204
+    assert a.get("/api/v1/trash/conversations").json() == []
+
+
+def test_unused_conversations_go_to_the_trash_and_leave_it_after_thirty_days(app):
+    a = _client(app)
+    idle, pinned, recent, old_trash = _conversations(a, 4)
+    a.patch(f"/api/v1/conversations/{pinned}", json={"pinned": True})
+    a.delete(f"/api/v1/conversations/{old_trash}")
+    svc = app.state.services
+    with svc.db.transaction() as conn:
+        conn.execute("UPDATE conversations SET updated_at = now() - interval '31 days' WHERE id = ANY(%s)",
+                     ([idle, pinned],))
+        conn.execute("UPDATE conversations SET deleted_at = now() - interval '31 days' WHERE id = %s", (old_trash,))
+
+    assert svc.chat.tidy() == (1, 1)
+    assert {c["id"] for c in a.get("/api/v1/conversations").json()["items"]} == {pinned, recent}
+    assert [t["id"] for t in a.get("/api/v1/trash/conversations").json()] == [idle]

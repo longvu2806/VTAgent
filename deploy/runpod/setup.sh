@@ -33,7 +33,8 @@ if [ ! -f "$W/venv-app/.done" ]; then
   "$W/venv-app/bin/pip" install -q --upgrade pip
   # Without ragas: scoring runs on your own computer, and its instructor dependency caps rich below the pinned
   # version, so a fresh install cannot resolve it.
-  grep -v '^ragas==' "$REPO/requirements.txt" > "$W/requirements-pod.txt"
+  # The copy lives outside the repository, so its "-r requirements-service.txt" must point back into it.
+  sed -e '/^ragas==/d' -e "s|^-r |-r $REPO/|" "$REPO/requirements.txt" > "$W/requirements-pod.txt"
   "$W/venv-app/bin/pip" install -q -r "$W/requirements-pod.txt"
   "$W/venv-app/bin/pip" uninstall -y -q onnxruntime
   "$W/venv-app/bin/pip" install -q "onnxruntime-gpu[cuda,cudnn]==$ORT_VERSION"

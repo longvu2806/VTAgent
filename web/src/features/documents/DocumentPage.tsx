@@ -14,7 +14,7 @@ import { UploadChip } from "./UploadChip";
 import { ACCEPTED, uploadVersion, useUploads } from "./uploads";
 
 export function DocumentPage() {
-  const { documentId } = useParams({ from: "/documents/$documentId" });
+  const { documentId } = useParams({ strict: false }) as { documentId: string };  // see ChatView
   const { data: document, isLoading, isError } = useDocument(documentId);
 
   return (

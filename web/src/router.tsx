@@ -5,6 +5,7 @@ import { MembersPage } from "./features/auth/MembersPage";
 import { SignupPage } from "./features/auth/SignupPage";
 import { ChatView } from "./features/chat/ChatView";
 import { NewChat } from "./features/chat/NewChat";
+import { TrashPage } from "./features/conversations/TrashPage";
 import { DocumentPage } from "./features/documents/DocumentPage";
 import { DocumentsPage } from "./features/documents/DocumentsPage";
 
@@ -24,6 +25,7 @@ export const router = createRouter({
       createRoute({ getParentRoute, path: "/documents", component: DocumentsPage }),
       createRoute({ getParentRoute, path: "/documents/$documentId", component: DocumentPage }),
       createRoute({ getParentRoute, path: "/members", component: MembersPage }),
+      createRoute({ getParentRoute, path: "/trash", component: TrashPage }),
     ]),
   ]),
 });
