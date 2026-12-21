@@ -1,0 +1,16 @@
+# Only the code goes into the image: no documents, no secrets, no environments.
+.env
+.git
+.venv
+.claude
+data
+doc
+web
+tests
+deploy
+reports
+research_notes
+tessera-engine-main
+**/__pycache__
+**/.pytest_cache
+*.md

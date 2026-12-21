@@ -1,0 +1,105 @@
+# GPU server: vLLM serves the answer model and bge-m3, the reranker runs on the GPU, and the agents run as measured
+# on 2026-12-20/21 (Qwen3.6-27B FP8 on one 48 GB RTX A6000; critic with the Analyst nested, 10 passages).
+#
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+#
+# Needs the NVIDIA Container Toolkit on the host. The models (55 GB for the 27B) are downloaded into the hf-cache
+# volume at the first start, which takes a while; set HF_HUB_OFFLINE=1 in .env afterwards to stay offline.
+# On a 24 GB card use a smaller LLM_MODEL (Qwen/Qwen3.5-9B) and LLM_MEMORY=0.70, MAX_LEN=16384, MAX_SEQS=32.
+
+x-gpu: &gpu
+  deploy:
+    resources:
+      reservations:
+        devices:
+          - driver: nvidia
+            count: all
+            capabilities: [gpu]
+
+x-vllm: &vllm
+  <<: *gpu
+  image: vllm/vllm-openai:v0.34.0  # as in deploy/runpod/setup.sh
+  restart: unless-stopped
+  ipc: host  # vLLM's workers share memory
+  environment:
+    HF_HOME: /cache/hf
+    HF_HUB_OFFLINE: ${HF_HUB_OFFLINE:-0}
+  volumes:
+    - hf-cache:/cache/hf
+
+services:
+  vllm-llm:
+    <<: *vllm
+    # No official FP8 checkpoint: vLLM quantizes as it loads. The qwen3 reasoning parser keeps any thinking out of
+    # the answer; the reasoning config is the one of deploy/runpod/start.sh, so a thinking budget ends the same way.
+    command:
+      - --model=${LLM_MODEL:-Qwen/Qwen3.6-27B}
+      - --served-model-name=${LLM_MODEL:-Qwen/Qwen3.6-27B}
+      - --host=0.0.0.0
+      - --port=8000
+      - --quantization=fp8
+      - --gpu-memory-utilization=${LLM_MEMORY:-0.76}
+      - --max-model-len=${MAX_LEN:-40960}
+      - --max-num-seqs=${MAX_SEQS:-16}
+      - --reasoning-parser=qwen3
+      - '--reasoning-config={"reasoning_start_str": "<think>", "reasoning_end_str": "\n\nConsidering the limited time by the user, I have to give the solution based on the thinking directly now.\n</think>\n\n"}'
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 120  # the first start downloads the model
+      start_period: 120s
+
+  vllm-embed:
+    <<: *vllm
+    command: [--model=BAAI/bge-m3, --host=0.0.0.0, --port=8000, "--gpu-memory-utilization=${EMBED_MEMORY:-0.05}"]
+    depends_on:
+      vllm-llm:
+        condition: service_healthy  # one at a time: each vLLM sizes its cache from the memory free when it starts
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 60
+      start_period: 60s
+
+  api: &app-gpu
+    <<: *gpu
+    build:
+      context: .
+      args:
+        RERANK: gpu
+    environment: &measured
+      VTAGENT_QDRANT_URL: http://qdrant:6333
+      VTAGENT_DATABASE_URL: postgresql://vtagent:${POSTGRES_PASSWORD:-}@postgres:5432/vtagent
+      VTAGENT_DATA_DIR: /data/work
+      VTAGENT_BLOB_ROOT: /data/blobs
+      VTAGENT_MODEL_SERVER: openai
+      VTAGENT_LLM_BASE_URL: http://vllm-llm:8000/v1
+      VTAGENT_EMBEDDING_BASE_URL: http://vllm-embed:8000/v1
+      VTAGENT_LLM_MODEL: ${LLM_MODEL:-Qwen/Qwen3.6-27B}
+      VTAGENT_LLM_THINKING: "false"
+      VTAGENT_EMBEDDING_MODEL: BAAI/bge-m3
+      VTAGENT_COLLECTION: vtagent_service
+      VTAGENT_CHUNKING: structured
+      VTAGENT_CONTEXTUAL_HEADERS: "true"
+      VTAGENT_SPARSE: bm25
+      VTAGENT_RERANK: "true"
+      VTAGENT_RERANK_DEVICE: cuda
+      VTAGENT_RERANKER_FILE: onnx/model_fp16.onnx
+      VTAGENT_PROMPT: v2
+      VTAGENT_TOP_K: "10"
+      VTAGENT_CONTEXT_BUDGET_TOKENS: "5000"
+      VTAGENT_CRITIC: "true"
+      VTAGENT_ANALYST: "true"
+      HF_HUB_OFFLINE: ${HF_HUB_OFFLINE:-0}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+      vllm-embed:
+        condition: service_healthy
+
+  worker:
+    <<: *app-gpu

@@ -254,6 +254,26 @@ API (all under `/api/v1`): `auth/login`, `auth/logout`, `auth/me`, `auth/tenant`
 new version), `documents/{id}`, `versions/{id}/file`, `jobs`, `ask`, `conversations`. The schema
 is at `/openapi.json`.
 
+#### With Docker
+
+`docker-compose.yml` runs Qdrant, PostgreSQL, the API and the worker; `docker-compose.gpu.yml`
+adds vLLM (the answer model and bge-m3) and runs the reranker on the GPU, with the agent settings
+of the measured configuration (critic + Analyst, Qwen3.6-27B FP8, 10 passages). Only the API is
+published, on 127.0.0.1 unless `API_BIND` says otherwise; Qdrant and PostgreSQL stay inside the
+compose network (Qdrant also on 127.0.0.1 for the CLI).
+
+```bash
+# .env: POSTGRES_PASSWORD (letters and digits), and optionally VTAGENT_GOOGLE_CLIENT_ID / _SECRET
+docker compose up -d --build                                  # laptop: models from Ollama on the host
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build   # GPU server (NVIDIA Container Toolkit)
+docker compose run --rm api python main_api.py create-tenant vinh-tam "Vĩnh Tâm" admin@vinhtam.vn
+docker compose logs -f worker
+```
+
+The first start downloads the models into the `hf-cache` volume (55 GB for the 27B); set
+`HF_HUB_OFFLINE=1` afterwards. A RunPod pod is itself a container and usually cannot run Docker:
+there, `deploy/runpod/` starts the same servers as processes.
+
 ### 6. Benchmark on a GPU server (RunPod)
 
 Benchmarks run on a rented GPU (RunPod RTX A5000, 24 GB), standing in for a company's own
