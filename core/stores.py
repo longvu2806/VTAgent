@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 
 DENSE = "dense"  # vector names, shared by every config (SAD 7.3)
 SPARSE = "sparse"
+SCROLL_PAGE = 256  # points per request when reading chunks without a search
 
 
 class CollectionMismatchError(ValueError):
@@ -63,32 +64,54 @@ class VectorStore:
         self.client.upsert(self.collection, points)
 
     def search(self, vector: list[float], limit: int, sparse: SparseVector | None = None,
-               candidates: int | None = None) -> list[RetrievedChunk]:
-        """Top ``limit`` chunks. With ``sparse``: the top ``candidates`` of the dense and of the
-        sparse search, fused by reciprocal rank fusion."""
+               candidates: int | None = None, document_ids: list[str] | None = None) -> list[RetrievedChunk]:
+        """Top ``limit`` chunks, of ``document_ids`` only when given. With ``sparse``: the top
+        ``candidates`` of the dense and of the sparse search, fused by reciprocal rank fusion."""
         from qdrant_client import models
 
         if not self.client.collection_exists(self.collection):
             return []
         self._check_layout()
+        scope = None if document_ids is None else _in_documents(document_ids)
         if sparse is None:
             hits = self.client.query_points(
-                self.collection, query=vector, using=DENSE, limit=limit, with_payload=True
+                self.collection, query=vector, using=DENSE, limit=limit, query_filter=scope, with_payload=True
             ).points
         else:
             pool = candidates or limit
             hits = self.client.query_points(
                 self.collection,
                 prefetch=[
-                    models.Prefetch(query=vector, using=DENSE, limit=pool),
+                    models.Prefetch(query=vector, using=DENSE, limit=pool, filter=scope),
                     models.Prefetch(query=models.SparseVector(indices=sparse.indices, values=sparse.values),
-                                    using=SPARSE, limit=pool),
+                                    using=SPARSE, limit=pool, filter=scope),
                 ],
                 query=models.FusionQuery(fusion=models.Fusion.RRF),
                 limit=limit,
                 with_payload=True,
             ).points
         return [RetrievedChunk(Chunk(chunk_id=str(h.id), **h.payload), h.score) for h in hits]
+
+    def document_chunks(self, document_id: str) -> list[Chunk]:
+        """Every chunk of one document, in reading order."""
+        return self._scroll(_in_documents([document_id]))
+
+    def first_chunks(self) -> list[Chunk]:
+        """The first chunk of every document: it carries the document's title and number."""
+        from qdrant_client import models
+
+        return self._scroll(models.Filter(must=[models.FieldCondition(key="index", match=models.MatchValue(value=0))]))
+
+    def _scroll(self, condition) -> list[Chunk]:
+        if not self.client.collection_exists(self.collection):
+            return []
+        found, offset = [], None
+        while True:
+            points, offset = self.client.scroll(self.collection, scroll_filter=condition, limit=SCROLL_PAGE,
+                                                offset=offset, with_payload=True)
+            found += [Chunk(chunk_id=str(p.id), **p.payload) for p in points]
+            if offset is None:
+                return sorted(found, key=lambda c: (c.source, c.document_id, c.index))
 
     def _check_layout(self) -> None:
         """Fail early, with a hint, when the collection was built for another configuration."""
@@ -111,6 +134,12 @@ class VectorStore:
                 f"collection {self.collection!r} holds chunks {built} contextual headers (R2), but the configuration "
                 f"needs them {needed}; set VTAGENT_COLLECTION to a collection built for this configuration")
         self._layout_checked = True
+
+
+def _in_documents(document_ids: list[str]):
+    from qdrant_client import models
+
+    return models.Filter(must=[models.FieldCondition(key="document_id", match=models.MatchAny(any=document_ids))])
 
 
 def _layout(sparse_idf: bool | None) -> str:

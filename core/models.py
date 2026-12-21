@@ -58,6 +58,7 @@ class Answer:
     tokens: dict[str, int] = field(default_factory=dict)  # input_tokens, output_tokens
     timed_out: bool = False  # the LLM was stopped at its time limit; text is incomplete
     retrieved: list[RetrievedChunk] = field(default_factory=list)  # search hits by rank, before assembly
+    trace: dict = field(default_factory=dict)  # what an agent decided on the way to the answer (JSON values only)
 
 
 @dataclass(frozen=True)

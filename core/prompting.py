@@ -1,6 +1,7 @@
 """Answer prompt with [S#]-labelled sources, and mapping labels back to chunks (SAD 6.7–6.8)."""
 
 import re
+from collections.abc import Mapping
 
 from core.models import Chunk, Citation, RetrievedChunk
 from core.structure import document_label
@@ -47,11 +48,12 @@ _LABEL_GROUP = re.compile(r"\[(S\d+(?:\s*,\s*S\d+)*)\]")
 
 
 def build_messages(question: str, sources: list[RetrievedChunk],
-                   system_prompt: str = SYSTEM_PROMPTS["v1"]) -> list[tuple[str, str]]:
+                   system_prompt: str = SYSTEM_PROMPTS["v1"], note: str = "") -> list[tuple[str, str]]:
+    """``note`` follows the question: what an agent tells the model when it has an answer rewritten."""
     evidence = "\n\n".join(
-        f"[S{i}] {_source_line(s.chunk)}\n{s.chunk.text}" for i, s in enumerate(sources, start=1)
+        f"[S{i}] {source_name(s.chunk)}\n{s.chunk.text}" for i, s in enumerate(sources, start=1)
     )
-    return [("system", system_prompt), ("human", f"Sources:\n\n{evidence}\n\nQuestion: {question}")]
+    return [("system", system_prompt), ("human", f"Sources:\n\n{evidence}\n\nQuestion: {question}{note}")]
 
 
 def extract_citations(answer: str, sources: list[RetrievedChunk]) -> list[Citation]:
@@ -66,7 +68,13 @@ def extract_citations(answer: str, sources: list[RetrievedChunk]) -> list[Citati
     return [Citation(label=f"S{n}", chunk=sources[n - 1].chunk) for n in numbers]
 
 
-def _source_line(chunk: Chunk) -> str:
+def replace_citations(answer: str, names: Mapping[str, str]) -> str:
+    """``answer`` with "[S1, S3]" replaced by the names of those sources; labels of no source disappear."""
+    return _LABEL_GROUP.sub(lambda group: "; ".join(
+        dict.fromkeys(names[label] for label in re.findall(r"S\d+", group[0]) if label in names)), answer)
+
+
+def source_name(chunk: Chunk) -> str:
     """'contract.pdf · Điều 5. Phạt vi phạm › Khoản 1 · page 6' (SAD 6.7); from R2 the document's
     title and number replace the file name (SDD 6.7)."""
     page = None if chunk.page is None else f"page {chunk.page}"

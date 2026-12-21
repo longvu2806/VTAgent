@@ -1,5 +1,7 @@
 """The sparse encoder is chosen by configuration."""
 
+import pytest
+
 from config import Settings
 from core import agent_factory
 from core.sparse import BgeM3SparseEncoder, BM25Encoder
@@ -67,3 +69,24 @@ def test_an_openai_compatible_server_embeds_plain_text():
 
     assert (embedder.model, embedder.openai_api_base) == ("BAAI/bge-m3", "http://127.0.0.1:8002/v1")
     assert not embedder.check_embedding_ctx_length  # no tiktoken ids for a non-OpenAI model
+
+
+def test_a_length_limit_reaches_both_kinds_of_model_server():
+    assert agent_factory._llm(_settings(model_server="openai"), max_tokens=50).max_tokens == 50
+    assert agent_factory._llm(_settings(), max_tokens=50).num_predict == 50
+
+
+def test_a_critic_that_reads_more_than_ollama_holds_is_refused():
+    with pytest.raises(ValueError, match="VTAGENT_LLM_NUM_CTX"):
+        agent_factory.build_critic(_settings(critic=True, llm_num_ctx=8192))
+
+
+def test_an_unreadable_reply_is_no_verdict():
+    class Model:
+        def with_structured_output(self, schema, method):
+            return self
+
+        def invoke(self, messages):
+            raise ValueError("not JSON")
+
+    assert agent_factory._structured(Model(), dict, "prompt")("text") is None

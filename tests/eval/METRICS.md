@@ -35,6 +35,7 @@ are computed through RAGAS in `ragas_judge.py`.
 | 6 | Answer Correctness | **Factual Correctness** (with Factual Precision, Factual Recall) | `factual_correctness`, `factual_precision`, `factual_recall` | RAGAS | ⭐ Primary |
 | 7 | | Semantic Similarity | `semantic_similarity` | RAGAS (embeddings only) | Secondary |
 | 8 | | Number Match | `number_match` | Code | Secondary |
+| 8b | | Item Recall | `item_recall` | Code | ⭐ Primary for archive-wide list questions |
 | 9 | Grounding & Citation | **Faithfulness** | `faithfulness` | RAGAS | ⭐ Primary |
 | 10 | | Citation F1 (with Citation Precision, Citation Recall) | `citation_f1`, `citation_precision`, `citation_recall` | Code | ⭐ Primary |
 | 11 | | Citation Validity | `citation_validity` | Code | Secondary |
@@ -267,6 +268,20 @@ number_match(q) = |numbers(key points) ∩ numbers(answer)| / |numbers(key point
 
 A hard check that a judge cannot talk around: a missing age, distance or percentage
 shows directly. Listed as a failure when below 1.
+
+### 5.4 `item_recall`: does a list answer name every item?
+
+Applies to answerable questions with `gold_items` (archive-wide list, count, relation and
+entity questions). Each item carries its accepted names, e.g.
+`Nghị định 310/2025/NĐ-CP|310/2025`; it counts as named when one of them appears in the
+normalised answer as whole words.
+
+```
+item_recall(q) = |gold items named in the answer| / |gold items|
+```
+
+Wrong extra items are not penalised here: read it next to `factual_precision`. Listed as a
+failure when below 1.
 
 ## 6. Grounding and citation
 

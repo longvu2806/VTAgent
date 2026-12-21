@@ -38,6 +38,13 @@ def test_retrieval_metrics_find_evidence_despite_markdown_and_line_breaks():
     assert _value(_score([item], [record], ["recall_at_k"], k=1), "recall_at_k") == 0.0
 
 
+def test_a_table_row_quote_is_found_whatever_the_parser_spacing_of_the_cells():
+    item = EvalItem("1", "Q?", evidence=["5|25/03/2028|6.000.000.000|18.000.000.000"])  # as one parser wrote it
+    record = RunRecord("1", "Q?", contexts=[_ctx("a", "| 5 | 25/03/2028 | 6.000.000.000 | 18.000.000.000 |")])
+
+    assert _value(_score([item], [record], ["recall_at_k"]), "recall_at_k") == 1.0
+
+
 def test_retrieval_metrics_use_the_retrieved_children_not_the_assembled_articles():
     item = EvalItem("1", "Q?", evidence=[QUOTE])
     article = _ctx("b", "Điều 60. " + QUOTE)  # the parent the LLM read holds the quote ...
@@ -105,6 +112,17 @@ def test_number_match_normalises_thousands_and_ignores_article_references():
 
     assert _value(full, "number_match") == 1.0
     assert _value(partial, "number_match") == 0.5
+
+
+def test_item_recall_accepts_any_alias_as_a_whole_word():
+    item = EvalItem("1", "Q?", gold_items=[["Nghị định 310/2025/NĐ-CP", "310/2025"], ["Nghị định 10/2025", "10/2025"]])
+    columns = ("id", "question", "gold_items")
+
+    one = _score([item], [RunRecord("1", "Q?", answer="Gồm **NĐ 310/2025**.")], ["item_recall"], columns)
+    both = _score([item], [RunRecord("1", "Q?", answer="310/2025 và 10/2025")], ["item_recall"], columns)
+
+    assert _value(one, "item_recall") == 0.5  # "10/2025" inside "310/2025" is not the other decree
+    assert _value(both, "item_recall") == 1.0
 
 
 def test_judge_scores_are_merged_and_unavailable_metrics_are_skipped():

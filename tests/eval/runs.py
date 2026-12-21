@@ -40,6 +40,7 @@ class RunRecord:
     latency_s: float = 0.0  # wall clock for the whole question
     timed_out: bool = False  # answer cut at the LLM time limit; scored as it stands, not retried
     error: str | None = None
+    trace: dict = field(default_factory=dict)  # an agent's decisions, e.g. the critic's verdict and the first draft
 
 
 def read_records(path: Path) -> dict[str, RunRecord]:

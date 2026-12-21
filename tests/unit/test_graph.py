@@ -4,7 +4,7 @@ from langchain_core.embeddings import DeterministicFakeEmbedding
 from langchain_core.language_models import FakeListChatModel
 from qdrant_client import QdrantClient
 
-from core.graph import QueryGraph
+from core.agent.query.graph import QueryGraph
 from core.models import Answer, Chunk
 from core.pipeline import RAGPipeline
 from core.retrieval import Retriever

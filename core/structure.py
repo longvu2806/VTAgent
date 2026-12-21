@@ -1,6 +1,7 @@
 """Document metadata read from a document's opening lines with fixed patterns, no model
 (SDD 5.4, FR-13): the number ("Số: 389/2026/NĐ-CP") and the title ("NGHỊ ĐỊNH" + its name)
-that Vietnamese legal documents and contracts print above their first "Căn cứ" or Điều."""
+that Vietnamese legal documents and contracts print above their first "Căn cứ" or Điều, or for
+any other document its first display heading."""
 
 from __future__ import annotations
 
@@ -18,6 +19,11 @@ _NUMBER = re.compile(r"\bsố\s*:\s*(\d[\w.\-]*/[\w./\-]*\w)", re.IGNORECASE)  #
 _STOP = re.compile(r"(căn cứ|theo đề nghị|điều\s+\d|chương\s+[ivxlc\d]|phần\s+[ivxlc\d])", re.IGNORECASE)
 OPENING_LINES = 40  # the title block of every test document ends well before this line
 MAX_NAME_LINES = 6
+# Upper-case opening lines that name the state or the issuer, not the document.
+_NOT_A_TITLE = re.compile(r"(cộng hòa xã hội|độc lập|quốc hội|chính phủ|ủy ban|hội đồng|bộ |sở |tổng công ty|tập đoàn|"
+                          r"công ty|ngân hàng|trường |cục |văn phòng|bên )", re.IGNORECASE)
+_MD_HEADING = re.compile(r"#{1,2}\s+(.*\S)")
+UPPER_SHARE = 0.8  # of a title line's letters: "HỢP ĐỒNG THUÊ BAO PHẦN MỀM (SaaS)" is one too
 
 
 def extract_metadata(pages: list[PageText]) -> tuple[str, str]:
@@ -37,7 +43,33 @@ def extract_metadata(pages: list[PageText]) -> tuple[str, str]:
                 cut = len(_sentence_case(line)) + 1
                 title = title[:cut] + title[cut : cut + 1].lower() + title[cut + 1 :]
             return title, number
-    return "", number
+    return _display_heading(pages, lines), number
+
+
+def _display_heading(pages: list[PageText], lines: list[str]) -> str:
+    """The title of a document without a bare type line ("HỢP ĐỒNG THUÊ VĂN PHÒNG", "QUY CHẾ …"):
+    its first upper-case line of two words or more with the upper-case lines it wraps onto, else
+    its first markdown heading, else empty. Reading stops where the body starts."""
+    found: list[str] = []
+    for line in lines:
+        if _STOP.match(line):
+            break
+        if _mostly_upper(line) and len(line.split()) > 1 and ":" not in line and not _NOT_A_TITLE.match(line):
+            found.append(line)
+            if len(found) == MAX_NAME_LINES:
+                break
+        elif found:
+            break
+    if not found:
+        raw = (line for page in pages for line in page.text.splitlines()[:OPENING_LINES])
+        heading = next((m.group(1) for line in raw if (m := _MD_HEADING.match(line.strip()))), "")
+        found = [" ".join(re.sub(r"[*_#]", " ", heading).split())]
+    return _sentence_case(" ".join(found))
+
+
+def _mostly_upper(line: str) -> bool:
+    letters = [c for c in line if c.isalpha()]
+    return bool(letters) and sum(c.isupper() for c in letters) >= UPPER_SHARE * len(letters)
 
 
 def document_label(title: str, number: str) -> str:

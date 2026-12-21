@@ -1,5 +1,5 @@
 from core.models import Chunk, RetrievedChunk
-from core.prompting import NOT_FOUND, SYSTEM_PROMPTS, build_messages, extract_citations
+from core.prompting import NOT_FOUND, SYSTEM_PROMPTS, build_messages, extract_citations, replace_citations
 
 
 def _source(i: int, page: int | None = None) -> RetrievedChunk:
@@ -50,3 +50,11 @@ def test_a_source_with_document_metadata_is_named_by_title_and_number():
     (_, _), (_, human) = build_messages("Q?", [RetrievedChunk(chunk, 1.0)])
 
     assert "[S1] Luật đầu tư (24/2026/QH16) · Điều 2. Điều khoản thi hành\n1. Luật này" in human
+
+
+def test_citations_are_replaced_by_the_names_of_their_sources():
+    assert replace_citations("Phạt 5% [S1, S3], hạn 3 ngày [S9].", {"S1": "A", "S3": "B"}) == "Phạt 5% A; B, hạn 3 ngày ."
+
+
+def test_a_note_follows_the_question():
+    assert build_messages("Hạn?", [], note="\nSửa lại.")[1][1].endswith("Question: Hạn?\nSửa lại.")

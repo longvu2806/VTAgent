@@ -61,3 +61,27 @@ def test_a_collection_built_with_other_contextual_headers_is_refused(client, hea
     assert VectorStore(client, "c", contextual_headers=headers).search(EMBEDDER.embed_query("q"), 1)
     with pytest.raises(CollectionMismatchError, match="contextual headers"):
         VectorStore(client, "c", contextual_headers=not headers).search(EMBEDDER.embed_query("q"), 1)
+
+
+def _two_documents(client, sparse):
+    store = VectorStore(client, "two", sparse_idf=True if sparse else None)
+    chunks = [Chunk(f"00000000-0000-0000-000{d}-{i:012d}", f"v{d}", f"{d}.pdf", 1, i, f"Khoản {i} của văn bản {d}. Bảo lãnh.",
+                    document_id=f"v{d}") for d in (1, 2) for i in (2, 0, 1)]
+    store.upsert(chunks, EMBEDDER.embed_documents([c.text for c in chunks]),
+                 BM25.documents([c.text for c in chunks]) if sparse else None)
+    return store
+
+
+@pytest.mark.parametrize("sparse", [True, False])
+def test_a_search_within_one_document_returns_only_its_chunks(client, sparse):
+    query = BM25.query("bảo lãnh") if sparse else None
+    hits = _two_documents(client, sparse).search(EMBEDDER.embed_query("bảo lãnh"), 10, sparse=query, document_ids=["v2"])
+
+    assert sorted(h.chunk.document_id for h in hits) == ["v2"] * 3
+
+
+def test_a_document_is_read_in_order_and_the_first_chunks_name_the_documents(client):
+    store = _two_documents(client, sparse=False)
+
+    assert [c.index for c in store.document_chunks("v1")] == [0, 1, 2]
+    assert [(c.document_id, c.index) for c in store.first_chunks()] == [("v1", 0), ("v2", 0)]

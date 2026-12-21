@@ -70,6 +70,24 @@ class Settings(BaseSettings):
     rerank_device: Literal["cpu", "cuda"] = "cpu"  # cuda needs onnxruntime-gpu in place of onnxruntime
     rerank_threshold: float | None = None  # None: keep top_k; set after calibrating on the eval sets
 
+    # Critic agent: checks the answer against its passages and repairs it once (core/agent/critic/). Numbers as in Tessera.
+    critic: bool = False
+    critic_keep: int = 8  # passages a rewrite without new searches reads, besides those the critic asks for
+    critic_step_top_k: int = 5  # passages each search of a plan keeps
+    critic_max_steps: int = 6  # of a plan
+    critic_store: int = 30  # passages an answer is rewritten from after a plan, at most
+
+    # Analyst agent (SDD 6.4): reads whole documents or sweeps the archive when the question needs it. With the
+    # critic on, it gathers what the first draft is written from.
+    analyst: bool = False
+    analyst_documents: int = 10  # listed for the model, which names those to read closely
+    analyst_whole_tokens: int = 16000  # documents are read whole, best first, while they fit in this
+    analyst_passages: int = 15  # passages read of the documents that do not
+    analyst_budget_tokens: int = 5000  # context size for those passages
+    analyst_sweep_documents: int = 20  # asked one by one when the answer may lie anywhere in the archive
+    analyst_sweep_passages: int = 8  # shown of each of them, besides its opening
+    analyst_parallel: int = 8  # model calls at once in a sweep: what the server runs together
+
     # LLM judge of the eval's RAGAS metrics (any OpenAI-compatible API). Used only by
     # tests/eval/score.py; the judge model is chosen in tests/eval/score.toml.
     judge_base_url: str = "https://openrouter.ai/api/v1"

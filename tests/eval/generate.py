@@ -115,6 +115,7 @@ def _answer(item: EvalItem, ask: Callable[[str], Answer]) -> RunRecord:
         tokens=answer.tokens,
         latency_s=time.perf_counter() - start,
         timed_out=answer.timed_out,
+        trace=answer.trace,
     )
 
 

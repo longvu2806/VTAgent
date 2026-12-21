@@ -28,7 +28,8 @@ server (RunPod RTX A5000, standing in for a company's own server) through vLLM; 
 ## Stack
 
 Ollama native (`qwen3.5:9b` answers, `qwen3.5:4b` routing/verification, `bge-m3`
-embeddings), Qdrant, SQLite. Later: LangGraph (multi-agent), Streamlit (UI).
+embeddings), Qdrant, SQLite, LangGraph (agents under `core/agent/<name>/`: `graph.py`, `state.py`,
+`steps.py`, `prompts.py`; `core/agent_factory.py` wires them from settings).
 Qdrant runs embedded under `data/qdrant` until Docker is installed; set
 `VTAGENT_QDRANT_URL` to switch to a server.
 

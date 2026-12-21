@@ -60,3 +60,35 @@ def test_the_label_names_the_document_by_title_and_number():
     assert document_label("Luật chuyển đổi số", "148/2025/QH15") == "Luật chuyển đổi số (148/2025/QH15)"
     assert document_label("", "148/2025/QH15") == "148/2025/QH15"
     assert document_label("", "") == ""
+
+
+def test_a_title_that_names_its_type_and_subject_in_one_line():
+    text = """CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM
+Độc lập - Tự do - Hạnh phúc
+
+**CÔNG TY TNHH AN BÌNH**
+
+**HỢP ĐỒNG THUÊ VĂN PHÒNG**
+Số: 03/2025/HĐTVP/AB-CD
+
+Căn cứ Bộ luật Dân sự;
+
+ĐIỀU 1. ĐỐI TƯỢNG THUÊ"""
+    assert _read(text) == ("Hợp đồng thuê văn phòng", "03/2025/HĐTVP/AB-CD")
+
+
+def test_an_upper_case_title_that_wraps_over_two_lines():
+    text = "TRƯỜNG ĐẠI HỌC X\n\nQUY CHẾ TỔ CHỨC VÀ HOẠT ĐỘNG\nCỦA PHÒNG THÍ NGHIỆM\n\nChương I. Quy định chung"
+    assert _read(text) == ("Quy chế tổ chức và hoạt động của phòng thí nghiệm", "")
+
+
+def test_a_document_titled_by_a_markdown_heading():
+    assert _read("# Hướng dẫn cài đặt **máy chủ**\n\n## Chuẩn bị\n\nTải bộ cài.") == ("Hướng dẫn cài đặt máy chủ", "")
+
+
+def test_an_upper_case_title_may_hold_a_unit_or_a_product_name():
+    assert _read("HỢP ĐỒNG THUÊ BAO PHẦN MỀM KẾ TOÁN (SaaS)\n\nCăn cứ Luật Thương mại;")[0] == "Hợp đồng thuê bao phần mềm kế toán (SaaS)"
+
+
+def test_upper_case_headings_of_the_body_are_not_the_title():
+    assert _read("Căn cứ Bộ luật Dân sự;\n\nCÁC BÊN THỎA THUẬN NHƯ SAU") == ("", "")

@@ -34,16 +34,18 @@ class RAGPipeline:
         timings: dict[str, float] = {}
         return self.answer(question, self.retriever.retrieve(question, timings), timings)
 
-    def answer(self, question: str, retrieval: Retrieval, timings: dict[str, float] | None = None) -> Answer:
+    def answer(self, question: str, retrieval: Retrieval, timings: dict[str, float] | None = None,
+               note: str = "") -> Answer:
         """Answer from evidence already retrieved, without searching again. ``timings`` holds the
-        stages already spent on the question (retrieval); the generation stages are added to a copy."""
+        stages already spent on the question (retrieval); the generation stages are added to a copy.
+        ``note`` is added to the prompt after the question."""
         timings = dict(timings or {})
         sources = retrieval.sources
         if not sources:
             return Answer(NOT_FOUND, citations=[], sources=[], timings=timings, retrieved=retrieval.hits)
 
         with timed("generate", timings):
-            reply, timed_out = self._generate(build_messages(question, sources, self.system_prompt))
+            reply, timed_out = self._generate(build_messages(question, sources, self.system_prompt, note))
         if timed_out:
             log.warning("LLM stopped after %.0fs time limit; the answer is incomplete", self.timeout_s)
         for key, stage in _OLLAMA_DURATIONS.items():

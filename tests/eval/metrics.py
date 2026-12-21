@@ -58,6 +58,7 @@ def _norm(text: str) -> str:
     text = unicodedata.normalize("NFC", text).lower()
     text = re.sub(r"[*_#]", "", text)  # markdown emitted by the PDF parser
     text = re.sub(r"(?m)^\s*-\s+", "", text)  # list bullets
+    text = text.replace("|", " ")  # table cells: "5|25/03/2028" and "| 5 | 25/03/2028 |" are one row
     return re.sub(r"\s+", " ", text).strip()
 
 
@@ -159,6 +160,15 @@ def number_match(item: EvalItem, rec: RunRecord, p: dict) -> float | None:
     return len(expected & _numbers(rec.answer)) / len(expected)
 
 
+def item_recall(item: EvalItem, rec: RunRecord, p: dict) -> float | None:
+    if not item.answerable or not item.gold_items:
+        return None
+    answer = _norm(rec.answer)
+    named = sum(any(re.search(rf"(?<!\w){re.escape(_norm(a))}(?!\w)", answer) for a in aliases)
+                for aliases in item.gold_items)
+    return named / len(item.gold_items)
+
+
 def citation_validity(item: EvalItem, rec: RunRecord, p: dict) -> float | None:
     labels = _labels(rec.answer)
     if not labels:
@@ -211,6 +221,8 @@ METRICS = {m.name: m for m in [
            None, ("expected_answer",)),
     Metric("number_match", "Share of numbers in the key points that appear in the answer",
            number_match, ("key_points",), failed=lambda v: v < 1),
+    Metric("item_recall", "Share of the items a list answer must name that it names",
+           item_recall, ("gold_items",), failed=lambda v: v < 1),
     # Grounding and citation
     Metric("faithfulness", "Judge: claims of the answer supported by the retrieved chunks",
            None, failed=lambda v: v < 0.5),

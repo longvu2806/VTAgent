@@ -35,6 +35,14 @@ def test_required_columns_are_enough(tmp_path):
     assert dataset.documents() == []
 
 
+def test_gold_items_carry_their_aliases(tmp_path):
+    path = _csv(tmp_path, "id,question,gold_items\nq1,Q?,Nghị định 310/2025/NĐ-CP|310/2025; Luật Đầu tư\n")
+
+    item = load_dataset(path).items[0]
+
+    assert item.gold_items == [["Nghị định 310/2025/NĐ-CP", "310/2025"], ["Luật Đầu tư"]]
+
+
 def test_missing_required_column_is_rejected(tmp_path):
     with pytest.raises(DatasetError, match="question"):
         load_dataset(_csv(tmp_path, "id,prompt\n1,Q?\n"))
