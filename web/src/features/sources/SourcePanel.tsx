@@ -33,7 +33,7 @@ function Highlighted({ context, quote }: { context: string; quote: string }) {
 export function SourcePanel() {
   const { sources, activeLabel, openSource, closeSource } = useUi();
   const active = sources.find((s) => s.label === activeLabel);
-  const { data: passage } = usePassage(active?.chunkId);
+  const { data: passage, isError } = usePassage(active?.chunkId);
   const [view, setView] = useState<"text" | "page">("text");
 
   useEffect(() => {
@@ -70,7 +70,13 @@ export function SourcePanel() {
       </div>
       <ScrollArea className="min-h-0 flex-1">
         <div className="flex flex-col gap-4 p-5">
-          {passage ? (
+          {isError ? (
+            // The passage left the index: its document got a new version or was deleted.
+            <p className="text-sm text-muted-foreground">
+              Đoạn này không còn trong kho tài liệu: tài liệu đã có phiên bản mới hoặc đã bị xóa. Nội dung trích dẫn
+              vẫn xem được khi rê chuột vào nhãn trong câu trả lời.
+            </p>
+          ) : passage ? (
             <header className="flex flex-col gap-1.5">
               <h2 className="text-base font-semibold leading-snug text-ink">{passage.document_title}</h2>
               <p className="flex flex-wrap items-center gap-x-1.5 text-sm text-muted-foreground">
@@ -94,7 +100,7 @@ export function SourcePanel() {
               </TabsList>
             </Tabs>
           )}
-          {hasPage && view === "page" ? (
+          {isError ? null : hasPage && view === "page" ? (
             <PdfPage versionId={passage.version_id} page={passage.page!} quote={passage.text} />
           ) : (
             <article className="rounded-sm border bg-paper px-7 py-8 font-serif text-[0.98rem] leading-[1.85] shadow-[0_1px_0_var(--border),0_8px_24px_-16px_rgb(28_46_74/0.35)]">
