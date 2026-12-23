@@ -512,19 +512,28 @@ bash deploy/runpod/bench.sh --limit 3     # trial: 3 questions per arm
 bash deploy/runpod/bench.sh               # all 150
 ```
 
-The command runs these steps:
-1. Starts the model servers.
-2. Indexes the 60 documents into a collection of its own.
-3. Answers every question twice, with plain RAG and with the full system (critic + Analyst). Both use the same
-   retrieval settings, and the arms run one after the other so their latencies compare.
-4. Writes `/workspace/results.tgz`.
+The command runs an ablation. Each arm adds one thing to the one before:
+
+| Arm | Adds |
+|---|---|
+| `baseline` | Fixed 400-token chunks, dense search, top 5 |
+| `structured` | Parent–child chunks along the outline |
+| `headers` | Contextual headers |
+| `hybrid` | BM25 sparse vectors fused by RRF |
+| `rerank` | Cross-encoder reranking, 40 → 5 |
+| `rag` | 10 passages instead of 5 |
+| `final` | The critic over the Analyst's evidence |
+
+It indexes the 60 documents once into each collection the arms need. It runs the first five arms three at a time,
+since only their accuracy is compared, then `rag` and `final` alone on the GPU, so their latencies compare. Last, it
+writes `/workspace/results.tgz`. Budget about four hours on a 48 GB GPU, most of it for `final`.
 
 A run resumes where it stopped.
 
 Then, on your own computer:
 1. Unpack `results.tgz` into `data/`.
 2. **Stop the pod.**
-3. Score each run: `python -m tests.eval.score data/eval_runs/final_150_<model>_final`. The judge key goes in
+3. Score each run: `python -m tests.eval.score data/eval_runs/final_150_<model>_<arm>`. The judge key goes in
    `.env`.
 
 The same evaluation runs on a personal computer with Ollama:

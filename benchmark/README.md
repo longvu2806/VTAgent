@@ -61,13 +61,18 @@ On a GPU pod, one command does everything:
 bash deploy/runpod/bench.sh
 ```
 
-The script runs these steps:
-1. Starts the model servers.
-2. Indexes all 60 documents. A user holds one collection, so every question meets the whole archive, distractors
-   included.
-3. Answers the 150 questions twice: with plain RAG, and with the full system (critic + Analyst). Both use the
-   same retrieval settings.
-4. Packs the runs into `results.tgz`.
+The script indexes all 60 documents, since a user holds one collection and every question meets the whole archive,
+distractors included. It then answers the 150 questions once per arm of an ablation:
+
+- `baseline`: fixed chunks, dense search, top 5.
+- `structured`: structured chunks.
+- `headers`: contextual headers.
+- `hybrid`: BM25 with RRF.
+- `rerank`: reranking.
+- `rag`: 10 passages.
+- `final`: the critic and the Analyst.
+
+Each arm adds one thing to the one before. Every arm writes its own run into `results.tgz`.
 
 To score the runs on your own computer, with the judge key in `.env`:
 
