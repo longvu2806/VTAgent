@@ -33,13 +33,14 @@ class RunRecord:
     question: str
     answer: str = ""
     contexts: list[dict] = field(default_factory=list)  # chunks shown to the LLM, in [S#] order
-    retrieved: list[dict] = field(default_factory=list)  # search hits by rank, before context assembly (R1+)
+    retrieved: list[dict] = field(default_factory=list)  # search hits by rank, before context assembly (structured chunking)
     citations: list[dict] = field(default_factory=list)  # {"label", "chunk_id"}, as cited
     timings: dict[str, float] = field(default_factory=dict)  # pipeline stage -> seconds
     tokens: dict[str, int] = field(default_factory=dict)
     latency_s: float = 0.0  # wall clock for the whole question
     timed_out: bool = False  # answer cut at the LLM time limit; scored as it stands, not retried
     error: str | None = None
+    trace: dict = field(default_factory=dict)  # an agent's decisions, e.g. the critic's verdict and the first draft
 
 
 def read_records(path: Path) -> dict[str, RunRecord]:
@@ -70,7 +71,7 @@ def write_results(path: Path, items: list[EvalItem], records: dict[str, RunRecor
     rows = []
     for item, r in answered:
         by_id = {c["chunk_id"]: c for c in r.contexts}
-        hits = r.retrieved or r.contexts  # R0: no context assembly, the sources are the hits
+        hits = r.retrieved or r.contexts  # baseline: no context assembly, the sources are the hits
         rows.append({
             "id": item.id,
             "question": item.question,

@@ -1,12 +1,17 @@
-import { Outlet } from "@tanstack/react-router";
+import { Navigate, Outlet } from "@tanstack/react-router";
+import { useMe } from "@/api/client";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
+import { Skeleton } from "@/components/ui/skeleton";
 import { SourcePanel } from "@/features/sources/SourcePanel";
 import { useUi } from "@/stores/ui";
 import { Sidebar } from "./Sidebar";
 import { TopBar } from "./TopBar";
 
 export function AppShell() {
+  const { data: me, isLoading } = useMe();
   const sourceOpen = useUi((s) => s.activeLabel !== null);
+  if (isLoading) return <Skeleton className="m-6 h-10 w-64" />;
+  if (!me) return <Navigate to="/login" />;
   return (
     <div className="flex h-dvh flex-col">
       <TopBar />

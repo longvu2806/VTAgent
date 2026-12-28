@@ -11,7 +11,8 @@ import { chatFor } from "./chats";
 import { Composer } from "./Composer";
 
 export function ChatView() {
-  const { conversationId } = useParams({ from: "/c/$conversationId" });
+  // Not `from: "/c/$conversationId"`: under the app layout the route's id is not its path, and a wrong id throws.
+  const { conversationId } = useParams({ strict: false }) as { conversationId: string };
   const chat = chatFor(conversationId);
   const { messages, sendMessage, status, stop, error, regenerate, setMessages } = useChat({ chat });
   const { data: detail, isError: missing, isFetching } = useConversation(conversationId);
@@ -23,10 +24,7 @@ export function ChatView() {
     if (!isFetching && detail?.turns.length && chat.messages.length === 0) setMessages(turnsToMessages(detail.turns));
   }, [detail, isFetching, chat, setMessages]);
 
-  const last = messages.at(-1);
-  const lastFailed =
-    status === "error" ||
-    (!running && last?.role === "assistant" && last.parts.some((p) => p.type === "data-turn" && p.data.status === "failed"));
+  const lastFailed = status === "error";
 
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => {

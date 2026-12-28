@@ -3,8 +3,8 @@ import type { TurnOut } from "@/api/types";
 import { turnsToMessages } from "./history";
 
 const turn = (over: Partial<TurnOut>): TurnOut => ({
-  id: "t1", conversation_id: "c1", question: "Hỏi?", status: "answered", answer: "Câu một [S1]. Câu hai [S1].",
-  missing: null, citations: [], warnings: [], scope: [], latency_ms: 1000, created_at: "2026-11-20T00:00:00Z", ...over,
+  id: "t1", seq: 1, question: "Hỏi?", answer: "Câu một [S1].", status: "answered", outcome: "pass", latency_ms: 1000,
+  created_at: "2026-12-21T00:00:00Z", citations: [], ...over,
 });
 
 describe("turnsToMessages", () => {
@@ -13,17 +13,11 @@ describe("turnsToMessages", () => {
     expect(messages.map((m) => m.role)).toEqual(["user", "assistant", "user", "assistant"]);
   });
 
-  it("restores flagged sentences as unsupported", () => {
-    const [, answer] = turnsToMessages([turn({ warnings: [{ sentence_index: 1, reason: "thiếu nguồn" }] })]);
-    const verification = answer.parts.find((p) => p.type === "data-verification");
-    expect(verification?.type === "data-verification" && verification.data.sentences).toEqual([
-      { index: 0, supported: true, reason: "" },
-      { index: 1, supported: false, reason: "thiếu nguồn" },
-    ]);
-  });
-
-  it("marks a failed turn without inventing an answer", () => {
-    const [, answer] = turnsToMessages([turn({ status: "failed", answer: null })]);
-    expect(answer.parts).toEqual([{ type: "data-turn", data: expect.objectContaining({ status: "failed" }) }]);
+  it("keeps what the critic decided and how long the answer took", () => {
+    const [, answer] = turnsToMessages([turn({ outcome: "decompose", latency_ms: 4200 })]);
+    expect(answer.parts.find((p) => p.type === "data-turn")).toEqual({
+      type: "data-turn",
+      data: { id: "t1", status: "answered", outcome: "decompose", latency_ms: 4200 },
+    });
   });
 });

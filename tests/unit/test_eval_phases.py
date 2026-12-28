@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from core.generation.prompting import NOT_FOUND
 from core.models import Answer, Chunk, Citation, RetrievedChunk
-from core.prompting import NOT_FOUND
 from tests.eval.dataset import load_dataset
 from tests.eval.generate import prepare_run_dir, run
 from tests.eval.metrics import select_metrics, score_run
@@ -56,7 +56,7 @@ def test_generate_writes_records_and_results_csv(tmp_path, dataset):
 
 
 def _structured_answer(question: str) -> Answer:
-    """R1+: the retrieved child reached the LLM as its article."""
+    """Structured chunking: the retrieved child reached the LLM as its article."""
     if question.startswith("Có"):
         return Answer(NOT_FOUND, [], [])
     child = Chunk("c1", "d", "law.pdf", 3, 0, "1. Phạt 0.05% mỗi ngày.", "Điều 5 › Khoản 1", "p1")
@@ -77,7 +77,7 @@ def test_results_csv_shows_the_sources_and_the_retrieved_chunks(tmp_path, datase
 
 
 def test_without_context_assembly_the_hits_are_the_sources(tmp_path, dataset):
-    run(dataset.items, _answer, tmp_path / RECORDS, tmp_path / RESULTS)  # R0: retrieved left empty
+    run(dataset.items, _answer, tmp_path / RECORDS, tmp_path / RESULTS)  # baseline: retrieved left empty
 
     with (tmp_path / RESULTS).open(encoding="utf-8-sig") as f:
         row = next(csv.DictReader(f))

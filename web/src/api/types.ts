@@ -1,27 +1,72 @@
-// REST payloads of the VTAgent API (SDD §10.1). Hand-written until the FastAPI
-// backend exists; then replaced by types generated from its OpenAPI schema.
+// REST payloads of the VTAgent API (api/schemas.py). Keep in step with it.
 
-export type Genre = "law" | "contract" | "policy" | "report" | "technical" | "unknown";
-export type ValidityStatus = "in_force" | "partly_expired" | "expired" | "unknown";
+export type Role = "admin" | "member";
+
+export interface TenantOut {
+  id: string;
+  name: string;
+  role: Role;
+}
+
+export interface Me {
+  email: string;
+  name: string;
+  tenant_id: string;
+  role: Role;
+  tenants: TenantOut[];
+}
+
+export interface MemberOut {
+  email: string;
+  name: string;
+  role: Role;
+  active: boolean;
+  google: boolean; // has signed in with Google
+  password: boolean; // can sign in with a password
+}
+
+export type VersionStatus = "queued" | "indexing" | "ready" | "failed" | "superseded";
 
 export interface VersionOut {
   id: string;
   seq: number;
   file_name: string;
-  file_ext: string;
-  pages: number | null;
-  status: "processing" | "ready" | "failed";
-  ingested_at: string;
+  size_bytes: number;
+  status: VersionStatus;
+  n_chunks: number | null;
+  error: string | null;
+  created_at: string;
+  indexed_at: string | null;
 }
 
 export interface DocumentOut {
   id: string;
-  title: string | null;
-  doc_number: string | null;
-  genre: Genre;
-  validity_status: ValidityStatus;
-  current_version: VersionOut;
+  name: string;
+  current_version_id: string | null;
+  versions: number;
   created_at: string;
+  updated_at: string;
+}
+
+export interface DocumentDetail extends DocumentOut {
+  history: VersionOut[];
+}
+
+export interface Uploaded {
+  document_id: string;
+  version_id: string;
+  seq: number;
+  job_id: string;
+}
+
+export interface JobOut {
+  id: string;
+  version_id: string;
+  status: "queued" | "running" | "done" | "failed";
+  attempts: number;
+  error: string | null;
+  created_at: string;
+  finished_at: string | null;
 }
 
 export interface CitationOut {
@@ -30,127 +75,59 @@ export interface CitationOut {
   document_id: string;
   document_title: string;
   version_id: string;
+  source: string; // the file name
   section: string; // "Chương II › Điều 5 › Khoản 2"
   page: number | null;
-  verdict: "supported" | "unsupported" | "unchecked";
-}
-
-export type TurnStatus = "processing" | "answered" | "partial" | "not_found" | "failed";
-
-export interface SentenceWarning {
-  sentence_index: number;
-  reason: string;
-}
-
-export interface TurnOut {
-  id: string;
-  conversation_id: string;
-  question: string;
-  status: TurnStatus;
-  answer: string | null;
-  missing: string | null;
-  citations: CitationOut[];
-  warnings: SentenceWarning[];
-  scope: string[];
-  latency_ms: number | null;
-  created_at: string;
-}
-
-export interface ConversationOut {
-  id: string;
-  title: string | null;
-  pinned: boolean;
-  created_at: string;
-  updated_at: string;
-}
-
-export type JobStage = "validating" | "parsing" | "structuring" | "chunking" | "embedding" | "indexing";
-
-export interface JobOut {
-  id: string;
-  file_name: string;
-  status: "queued" | "running" | "done" | "duplicate" | "failed";
-  stage: JobStage | null;
-  progress: number | null;
-  document_id: string | null;
-  error: { code: string; detail: string } | null;
-}
-
-export interface ConversationDetail extends ConversationOut {
-  turns: TurnOut[];
+  text: string;
 }
 
 export interface PassageOut {
   chunk_id: string;
   document_id: string;
   document_title: string;
+  version_id: string;
+  source: string;
   section: string;
   page: number | null;
-  text: string; // the cited chunk
-  context: string; // its parent, to read the chunk in context (FR-20)
+  text: string; // the cited passage
+  context: string; // the section it belongs to
 }
 
-export type RelationType = "amends" | "supplements" | "replaces" | "repeals" | "guides";
+export type TurnStatus = "answered" | "not_found";
 
-export interface RelationOut {
-  relation_type: RelationType;
-  target_number: string;
-  target_document_id: string | null; // null when the target is not loaded
-  target_title: string | null;
-}
-
-export interface DocumentDetail extends DocumentOut {
-  versions: VersionOut[];
-  relations: RelationOut[];
-}
-
-export interface OutlineNode {
+export interface TurnOut {
   id: string;
-  level: "document" | "part" | "chapter" | "section" | "article" | "clause" | "point" | "appendix" | "heading";
-  number: string | null;
-  title: string | null;
-  page: number | null;
-  children: OutlineNode[];
+  seq: number;
+  question: string;
+  answer: string;
+  status: TurnStatus;
+  outcome: string | null; // what the critic decided: pass, precision, decompose (", rewrite cut off")
+  latency_ms: number;
+  created_at: string;
+  citations: CitationOut[];
 }
 
-export type Severity = "high" | "medium" | "low";
-
-/** Closed set of rule conditions, each evaluated deterministically (SDD §7.8). */
-export type RuleCondition =
-  | { type: "missing_clause"; patterns: string[] }
-  | { type: "required_metadata"; field: string }
-  | { type: "max_percent" | "max_amount" | "max_days"; near: string; max: number }
-  | { type: "sum_mismatch"; table_pattern: string };
-
-export interface RuleIn {
-  genre: Genre;
-  name: string;
-  condition: RuleCondition;
-  severity: Severity;
-  basis: string;
-  enabled: boolean;
-}
-
-export interface RuleOut extends RuleIn {
+export interface ConversationOut {
   id: string;
+  title: string;
+  created_at: string;
   updated_at: string;
+  pinned: boolean;
 }
 
-export interface FindingOut {
-  rule_id: string;
-  rule_name: string;
-  severity: Severity;
-  description: string;
-  basis: string;
-  value: string | null;
-  passages: string[]; // chunk ids; empty when the finding is a missing clause
+/** One page of the conversation list: pinned first, then the most recently used. */
+export interface ConversationPage {
+  items: ConversationOut[];
+  page: number;
+  pages: number;
+  total: number;
 }
 
-export interface ReviewRunOut {
-  id: string;
-  document_id: string;
-  version_id: string;
-  status: "running" | "done" | "failed";
-  started_at: string;
-  findings: FindingOut[];
+export interface TrashedConversation extends ConversationOut {
+  deleted_at: string;
+  purge_at: string;
+}
+
+export interface ConversationDetail extends ConversationOut {
+  turns: TurnOut[];
 }

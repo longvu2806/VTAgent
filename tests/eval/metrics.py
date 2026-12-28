@@ -14,7 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 
-from core.prompting import NOT_FOUND
+from core.generation.prompting import NOT_FOUND
 from tests.eval.dataset import Dataset, EvalItem
 from tests.eval.runs import RunRecord
 
@@ -27,7 +27,7 @@ DEFAULT_PARAMS = {
 }
 LATENCY = "latency"
 JUDGE_METRICS = ("context_precision", "context_recall", "faithfulness", "answer_relevancy",
-                 "factual_correctness", "semantic_similarity")
+                 "factual_correctness", "factual_precision", "factual_recall", "semantic_similarity")
 GROUPS = {"ragas": JUDGE_METRICS}  # names that stand for several metrics in --only / --skip
 
 
@@ -58,6 +58,7 @@ def _norm(text: str) -> str:
     text = unicodedata.normalize("NFC", text).lower()
     text = re.sub(r"[*_#]", "", text)  # markdown emitted by the PDF parser
     text = re.sub(r"(?m)^\s*-\s+", "", text)  # list bullets
+    text = text.replace("|", " ")  # table cells: "5|25/03/2028" and "| 5 | 25/03/2028 |" are one row
     return re.sub(r"\s+", " ", text).strip()
 
 
@@ -107,7 +108,7 @@ def _numbers(text: str) -> set[str]:
 
 
 def _ranked(rec: RunRecord) -> list[str]:
-    """Texts of the search hits by rank: the retrieved children from R1 on, the contexts in R0."""
+    """Texts of the search hits by rank: the retrieved children with structured chunking, the contexts otherwise."""
     return [c["text"] for c in rec.retrieved or rec.contexts]
 
 
@@ -159,6 +160,15 @@ def number_match(item: EvalItem, rec: RunRecord, p: dict) -> float | None:
     return len(expected & _numbers(rec.answer)) / len(expected)
 
 
+def item_recall(item: EvalItem, rec: RunRecord, p: dict) -> float | None:
+    if not item.answerable or not item.gold_items:
+        return None
+    answer = _norm(rec.answer)
+    named = sum(any(re.search(rf"(?<!\w){re.escape(_norm(a))}(?!\w)", answer) for a in aliases)
+                for aliases in item.gold_items)
+    return named / len(item.gold_items)
+
+
 def citation_validity(item: EvalItem, rec: RunRecord, p: dict) -> float | None:
     labels = _labels(rec.answer)
     if not labels:
@@ -203,10 +213,16 @@ METRICS = {m.name: m for m in [
     # Answer correctness
     Metric("factual_correctness", "Judge: claim-level F1 of the answer against the reference answer",
            None, ("expected_answer",), failed=lambda v: v == 0),
+    Metric("factual_precision", "Judge: share of the answer's claims supported by the reference answer",
+           None, ("expected_answer",)),
+    Metric("factual_recall", "Judge: share of the reference answer's claims covered by the answer",
+           None, ("expected_answer",)),
     Metric("semantic_similarity", "Embedding cosine similarity of answer and reference answer",
            None, ("expected_answer",)),
     Metric("number_match", "Share of numbers in the key points that appear in the answer",
            number_match, ("key_points",), failed=lambda v: v < 1),
+    Metric("item_recall", "Share of the items a list answer must name that it names",
+           item_recall, ("gold_items",), failed=lambda v: v < 1),
     # Grounding and citation
     Metric("faithfulness", "Judge: claims of the answer supported by the retrieved chunks",
            None, failed=lambda v: v < 0.5),

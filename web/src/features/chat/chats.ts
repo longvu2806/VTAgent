@@ -13,9 +13,10 @@ export function forgetChat(conversationId: string) {
   chats.delete(conversationId);
 }
 
-/** Drop idle chats, so they reload from the server after answers were deleted (BR10). */
-export function forgetIdleChats() {
-  for (const [id, chat] of chats) if (chat.status !== "submitted" && chat.status !== "streaming") chats.delete(id);
+/** Stop and drop every chat: after signing out or switching organisation, none of them belongs to the user's view. */
+export function forgetAllChats() {
+  for (const chat of chats.values()) chat.stop();
+  chats.clear();
 }
 
 export function chatFor(conversationId: string): Chat<VTMessage> {

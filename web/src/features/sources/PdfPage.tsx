@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Document, Page, pdfjs } from "react-pdf";
 import "react-pdf/dist/Page/TextLayer.css";
-import { useDocumentFile } from "@/api/client";
+import { useVersionFile } from "@/api/client";
 import { Skeleton } from "@/components/ui/skeleton";
 import { quoteItems } from "@/lib/pdfQuote";
 
@@ -11,8 +11,8 @@ pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.m
 
 const escape = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 
-export function PdfPage({ documentId, page, quote }: { documentId: string; page: number; quote: string }) {
-  const { data: file, isError } = useDocumentFile(documentId);
+export function PdfPage({ versionId, page, quote }: { versionId: string; page: number; quote: string }) {
+  const { data: file, isError } = useVersionFile(versionId);
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState<number>();
   useEffect(() => {
@@ -35,7 +35,7 @@ export function PdfPage({ documentId, page, quote }: { documentId: string; page:
   return (
     <div ref={box} className="w-full">
       {isError ? (
-        <p className="text-sm text-muted-foreground">Không mở được tệp gốc của tài liệu này.</p>
+        <p className="text-sm text-muted-foreground">Không mở được tệp gốc của phiên bản này.</p>
       ) : !file || !width ? (
         loading
       ) : (

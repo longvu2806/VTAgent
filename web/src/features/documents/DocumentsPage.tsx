@@ -1,23 +1,17 @@
-// The document store (UC01–UC03): every loaded document, uploads by button or drag and
-// drop, and per-document actions.
-import { Link, useNavigate } from "@tanstack/react-router";
-import { EllipsisIcon, FileTextIcon, FileUpIcon, MessageSquareTextIcon, Trash2Icon } from "lucide-react";
+// The organisation's documents: upload by button or drag and drop, open one to see its versions.
+import { Link } from "@tanstack/react-router";
+import { EllipsisIcon, FileTextIcon, FileUpIcon, Trash2Icon } from "lucide-react";
 import { useRef, useState } from "react";
 import { useDropzone } from "react-dropzone";
 import { useDocuments } from "@/api/client";
 import type { DocumentOut } from "@/api/types";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
-import { formatDate, GENRE, VALIDITY } from "@/lib/labels";
-import { DeleteDocumentDialog, titleOf, useAskAbout } from "./actions";
+import { formatDate } from "@/lib/labels";
+import { DeleteDocumentDialog, useIsAdmin } from "./actions";
 import { UploadChip } from "./UploadChip";
 import { ACCEPTED, uploadFiles, useUploads } from "./uploads";
 
@@ -26,7 +20,7 @@ export function DocumentsPage() {
   const uploads = useUploads((s) => s.items);
   const [deleting, setDeleting] = useState<DocumentOut | null>(null);
   const picker = useRef<HTMLInputElement>(null);
-  // Drop anywhere on the page; the server says why a file is refused (FR-02).
+  // Drop anywhere on the page; the server says why a file is refused.
   const { getRootProps, isDragActive } = useDropzone({ onDrop: uploadFiles, noClick: true, noKeyboard: true });
 
   return (
@@ -37,7 +31,7 @@ export function DocumentsPage() {
             <div className="flex flex-1 flex-col gap-1">
               <h1 className="text-2xl font-semibold tracking-tight text-ink">Tài liệu</h1>
               <p className="text-muted-foreground">
-                {documents?.length ?? 0} tài liệu đã nạp. Kéo thả tệp PDF hoặc DOCX vào trang này để nạp thêm.
+                {documents?.length ?? 0} tài liệu của tổ chức. Kéo thả tệp PDF hoặc DOCX vào trang này để nạp thêm.
               </p>
             </div>
             <input
@@ -75,8 +69,8 @@ export function DocumentsPage() {
               <FileTextIcon className="size-8 text-muted-foreground" />
               <p className="font-medium">Chưa có tài liệu nào</p>
               <p className="max-w-md text-sm text-muted-foreground">
-                Nạp hợp đồng, văn bản pháp luật, quy chế hay báo cáo để bắt đầu hỏi đáp. Tài liệu chỉ được xử lý trên
-                máy này.
+                Nạp hợp đồng, văn bản pháp luật, quy chế hay báo cáo để bắt đầu hỏi đáp. Chỉ thành viên của tổ chức mới
+                thấy tài liệu này.
               </p>
             </div>
           )}
@@ -93,17 +87,14 @@ export function DocumentsPage() {
 }
 
 function DocumentTable({ documents, onDelete }: { documents: DocumentOut[]; onDelete: (d: DocumentOut) => void }) {
-  const navigate = useNavigate();
-  const askAbout = useAskAbout();
+  const admin = useIsAdmin();
   return (
     <table className="w-full text-sm">
       <thead className="border-b text-left text-xs text-muted-foreground">
         <tr>
           <th className="py-2 pr-4 font-medium">Tài liệu</th>
-          <th className="py-2 pr-4 font-medium">Thể loại</th>
-          <th className="py-2 pr-4 font-medium">Hiệu lực</th>
           <th className="py-2 pr-4 font-medium">Phiên bản</th>
-          <th className="py-2 pr-4 font-medium">Nạp ngày</th>
+          <th className="py-2 pr-4 font-medium">Cập nhật</th>
           <th className="w-10" aria-label="Thao tác" />
         </tr>
       </thead>
@@ -116,43 +107,29 @@ function DocumentTable({ documents, onDelete }: { documents: DocumentOut[]; onDe
                 params={{ documentId: d.id }}
                 className="font-medium text-ink underline-offset-4 hover:underline"
               >
-                {titleOf(d)}
+                {d.name}
               </Link>
-              <div className="text-xs text-muted-foreground">
-                {[d.doc_number, d.current_version.file_name].filter(Boolean).join(" · ")}
-              </div>
-            </td>
-            <td className="py-3 pr-4">{GENRE[d.genre]}</td>
-            <td className="py-3 pr-4 text-muted-foreground">{VALIDITY[d.validity_status]}</td>
-            <td className="py-3 pr-4 tabular-nums">
-              {d.current_version.seq}
-              {d.current_version.pages !== null && (
-                <span className="text-muted-foreground"> · {d.current_version.pages} trang</span>
+              {d.current_version_id === null && (
+                <Badge variant="secondary" className="ml-2">
+                  Chưa tìm kiếm được
+                </Badge>
               )}
             </td>
-            <td className="py-3 pr-4 text-muted-foreground tabular-nums">{formatDate(d.current_version.ingested_at)}</td>
+            <td className="py-3 pr-4 tabular-nums">{d.versions}</td>
+            <td className="py-3 pr-4 text-muted-foreground tabular-nums">{formatDate(d.updated_at)}</td>
             <td className="py-3">
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  render={<Button variant="ghost" size="icon-sm" aria-label={`Tùy chọn cho ${titleOf(d)}`} />}
-                >
-                  <EllipsisIcon />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-52">
-                  <DropdownMenuItem onClick={() => askAbout(d.id)}>
-                    <MessageSquareTextIcon /> Hỏi về tài liệu này
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => navigate({ to: "/documents/$documentId", params: { documentId: d.id } })}
-                  >
-                    <FileTextIcon /> Xem chi tiết
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem variant="destructive" onClick={() => onDelete(d)}>
-                    <Trash2Icon /> Xóa
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+              {admin && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`Tùy chọn cho ${d.name}`} />}>
+                    <EllipsisIcon />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-44">
+                    <DropdownMenuItem variant="destructive" onClick={() => onDelete(d)}>
+                      <Trash2Icon /> Xóa
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
             </td>
           </tr>
         ))}

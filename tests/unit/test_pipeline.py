@@ -12,16 +12,19 @@ from langchain_core.messages import AIMessage, AIMessageChunk
 from langchain_core.outputs import ChatGenerationChunk
 from qdrant_client import QdrantClient
 
-from core.chunking import split_pages_fixed, split_structured
-from core.context import assemble
-from core.ingestion import Ingestor
+from core.generation.pipeline import RAGPipeline
+from core.generation.prompting import NOT_FOUND
+from core.ingestion.chunkers.fixed import split_pages_fixed
+from core.ingestion.chunkers.headers import context_header
+from core.ingestion.chunkers.structured import split_structured
+from core.ingestion.ingestor import Ingestor
 from core.models import Chunk, RetrievedChunk
-from core.pipeline import RAGPipeline
-from core.prompting import NOT_FOUND
-from core.rerank import Reranker
-from core.retrieval import Retrieval, Retriever
-from core.sparse import BM25Encoder
-from core.stores import DocumentRegistry, VectorStore
+from core.retrieval.context import assemble
+from core.retrieval.rerank import Reranker
+from core.retrieval.retriever import Retrieval, Retriever
+from core.retrieval.sparse import BM25Encoder
+from core.storage.registry import DocumentRegistry
+from core.storage.vector_store import VectorStore
 
 
 class OllamaLikeChatModel(GenericFakeChatModel):
@@ -89,7 +92,7 @@ def test_ingest_then_ask_maps_citation_to_chunk(tmp_path, word_tokenizer, embedd
 
     assert answer.text == "Phạt 0,05% mỗi ngày [S1]."
     [citation] = answer.citations
-    assert citation.chunk.doc_id == record.doc_id
+    assert citation.chunk.version_id == record.version_id
     assert citation.chunk.source == "hd.docx"
     assert "0,05%" in citation.chunk.text
 
@@ -117,6 +120,43 @@ def test_structured_children_reach_the_llm_as_their_article(tmp_path, word_token
     assert "assemble" in answer.timings
 
 
+@pytest.mark.parametrize("workers", [1, 2])
+def test_ingest_many_parses_ahead_and_indexes_in_order(tmp_path, word_tokenizer, embedder, client, contract, workers):
+    other = tmp_path / "pl.docx"
+    document = docx.Document()
+    document.add_paragraph("Phụ lục 01. Danh mục hàng hóa.")
+    document.save(other)
+    unreadable = tmp_path / "scan.docx"
+    docx.Document().save(unreadable)  # no text
+    ingestor = _ingestor(tmp_path, word_tokenizer, embedder, client)
+    ingestor.parse_workers = workers  # 2: parsing in other processes
+
+    results = list(ingestor.ingest_many([contract, unreadable, other, contract]))
+
+    assert [p.name for p, _ in results] == ["hd.docx", "scan.docx", "pl.docx", "hd.docx"]
+    first, error, second, again = (r for _, r in results)
+    assert first.source == "hd.docx" and second.source == "pl.docx" and again == first  # the repeat is skipped
+    assert "no text layer" in str(error)
+    assert embedder.document_calls == 2
+
+
+def test_chunks_are_embedded_in_batches(tmp_path, word_tokenizer, embedder, client):
+    path = tmp_path / "hd.docx"
+    document = docx.Document()
+    for n in range(1, 6):
+        document.add_paragraph(f"Điều {n}. Nội dung điều {n}.")
+    document.save(path)
+    chunker = partial(split_structured, tokenizer=word_tokenizer, child_min=1, child_max=400, parent_max=1200,
+                      fallback_max=300)
+    ingestor = _ingestor(tmp_path, word_tokenizer, embedder, client, chunker=chunker)
+    ingestor.embed_batch_size = 2
+
+    record = ingestor.ingest(path)
+
+    assert record.n_chunks == 5 and embedder.document_calls == 3  # 2 + 2 + 1
+    assert client.count("test").count == 5
+
+
 def test_reingesting_same_file_skips_embedding(tmp_path, word_tokenizer, embedder, client, contract):
     ingestor = _ingestor(tmp_path, word_tokenizer, embedder, client)
     first = ingestor.ingest(contract)
@@ -127,19 +167,19 @@ def test_reingesting_same_file_skips_embedding(tmp_path, word_tokenizer, embedde
 
 
 def test_same_file_is_indexed_again_for_another_collection(tmp_path, word_tokenizer, embedder, client, contract):
-    _ingestor(tmp_path, word_tokenizer, embedder, client, "r0").ingest(contract)
-    _ingestor(tmp_path, word_tokenizer, embedder, client, "r1").ingest(contract)
+    _ingestor(tmp_path, word_tokenizer, embedder, client, "fixed").ingest(contract)
+    _ingestor(tmp_path, word_tokenizer, embedder, client, "structured").ingest(contract)
 
     assert embedder.document_calls == 2
 
 
 def _hybrid(tmp_path, tokenizer, embedder, client, contract, llm, score):
-    """Ingest with BM25 sparse vectors, then a pipeline with hybrid search and reranking (R4)."""
+    """Ingest with BM25 sparse vectors, then a pipeline with hybrid search and reranking."""
     bm25 = BM25Encoder(k1=1.2, b=0.75, avg_len=10)
     Ingestor(tmp_path / "files", partial(split_pages_fixed, tokenizer=tokenizer, chunk_size=400, overlap=50),
-             embedder, VectorStore(client, "r3", sparse_idf=True), DocumentRegistry(tmp_path / "db.sqlite", "r3"),
+             embedder, VectorStore(client, "hybrid", sparse_idf=True), DocumentRegistry(tmp_path / "db.sqlite", "hybrid"),
              sparse_encoder=bm25).ingest(contract)
-    retriever = Retriever(embedder, VectorStore(client, "r3", sparse_idf=True), top_k=5, sparse_encoder=bm25,
+    retriever = Retriever(embedder, VectorStore(client, "hybrid", sparse_idf=True), top_k=5, sparse_encoder=bm25,
                           rerank=Reranker(score, keep=5, threshold=0.5), candidates=40)
     return RAGPipeline(retriever, llm)
 
@@ -245,3 +285,33 @@ def test_llm_is_stopped_at_the_time_limit(tmp_path, word_tokenizer, embedder, cl
     assert answer.timed_out
     assert 0 < len(answer.text) < len(looping.content)
     assert answer.citations == [] or answer.citations[0].label == "S1"
+
+
+class RecordingEmbedding(DeterministicFakeEmbedding):
+    texts: list[str] = []
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        self.texts.extend(texts)
+        return super().embed_documents(texts)
+
+
+def test_contextual_headers_are_embedded_while_the_chunk_text_stays_verbatim(tmp_path, word_tokenizer, client):
+    path = tmp_path / "luat.docx"
+    document = docx.Document()
+    for line in ["Luật số: 24/2026/QH16", "LUẬT", "ĐẦU TƯ", "Căn cứ Hiến pháp.",
+                 "Điều 2. Điều khoản thi hành", "1. Luật này có hiệu lực từ ngày 01 tháng 3 năm 2027."]:
+        document.add_paragraph(line)
+    document.save(path)
+    embedder = RecordingEmbedding(size=16)
+    chunker = partial(split_structured, tokenizer=word_tokenizer, child_min=1, child_max=400, parent_max=1200,
+                      fallback_max=300)
+    header = partial(context_header, count_tokens=lambda t: len(t.split()), max_tokens=40)
+    Ingestor(tmp_path / "files", chunker, embedder, VectorStore(client, "headers", contextual_headers=True),
+             DocumentRegistry(tmp_path / "db.sqlite", "headers"), context_header=header).ingest(path)
+
+    [clause] = [h.chunk for h in VectorStore(client, "headers", contextual_headers=True).search(embedder.embed_query("q"), 5)
+                if h.chunk.section.startswith("Điều 2")]
+    assert clause.header == "[Luật đầu tư (24/2026/QH16) › Điều 2. Điều khoản thi hành › Khoản 1]"
+    assert (clause.title, clause.doc_number) == ("Luật đầu tư", "24/2026/QH16")
+    assert clause.text.startswith("Điều 2.") and "[Luật" not in clause.text
+    assert f"{clause.header}\n{clause.text}" in embedder.texts

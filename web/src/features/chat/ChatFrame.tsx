@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-/** The reading column with the composer pinned under it, and the disclaimer (FR-32). */
+/** The reading column with the composer pinned under it, and the disclaimer. */
 export function ChatFrame({ children, composer }: { children: ReactNode; composer: ReactNode }) {
   return (
     <div className="flex h-full flex-col">

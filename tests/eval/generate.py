@@ -1,6 +1,6 @@
 """Eval phase 1 — run the pipeline over a dataset and save every answer with its timings.
 
-    python -m tests.eval.generate data/test/luat_gtdb_2008_eval100.csv [--name r0] [--limit 5]
+    python -m tests.eval.generate data/archive/datasets/early/2026-10-07_gtdb2008_eval_100q.csv [--name baseline] [--limit 5]
 
 Each answer is appended to records_<stamp>.jsonl as soon as it is ready, so an
 interrupted run resumes where it stopped and failed questions are retried.
@@ -18,8 +18,8 @@ from pathlib import Path
 
 from rich.progress import Progress
 
-from config import JUDGE_SETTINGS, settings
-from core.agent_factory import build_ingestor, build_query_graph, build_registry
+from config import JUDGE_SETTINGS, SERVICE_SETTINGS, settings
+from core.agent_factory import build_agent, build_ingestor, build_registry
 from core.models import Answer, RetrievedChunk
 from observability import console, log, setup_logging
 from tests.eval.dataset import Dataset, EvalItem, load_dataset
@@ -41,11 +41,11 @@ def main() -> None:
     _ingest(dataset)
     corpus = sorted(r.source for r in build_registry().documents())
     run_dir = settings.data_dir / "eval_runs" / (args.name or f"{settings.collection}__{args.dataset.stem}")
-    meta = prepare_run_dir(run_dir, args.dataset, settings.model_dump(mode="json", exclude=JUDGE_SETTINGS), corpus)
+    meta = prepare_run_dir(run_dir, args.dataset, settings.model_dump(mode="json", exclude=JUDGE_SETTINGS | SERVICE_SETTINGS), corpus)
     records, results = run_dir / meta["records"], run_dir / meta["results"]
     log.info("records → %s", records)
     log.info("results → %s", results)
-    run(dataset.items[: args.limit], build_query_graph().ask, records, results)
+    run(dataset.items[: args.limit], build_agent().ask, records, results)
     console.print(f"[green]done[/]\n  records → {records}\n  results → {results}")
 
 
@@ -109,12 +109,13 @@ def _answer(item: EvalItem, ask: Callable[[str], Answer]) -> RunRecord:
         question=item.question,
         answer=answer.text,
         contexts=_ranked(answer.sources),
-        retrieved=_ranked(answer.retrieved) if answer.retrieved != answer.sources else [],  # R0: = contexts
+        retrieved=_ranked(answer.retrieved) if answer.retrieved != answer.sources else [],  # baseline: = contexts
         citations=[{"label": c.label, "chunk_id": c.chunk.chunk_id} for c in answer.citations],
         timings=answer.timings,
         tokens=answer.tokens,
         latency_s=time.perf_counter() - start,
         timed_out=answer.timed_out,
+        trace=answer.trace,
     )
 
 
@@ -132,9 +133,9 @@ def _ingest(dataset: Dataset) -> None:
     missing = [str(d) for d in documents if not d.is_file()]
     if missing:
         raise SystemExit(f"documents named in the dataset were not found: {missing}")
-    ingestor = build_ingestor()
-    for document in documents:
-        ingestor.ingest(document)
+    for _, result in build_ingestor().ingest_many(documents):
+        if isinstance(result, Exception):
+            raise result
 
 
 if __name__ == "__main__":

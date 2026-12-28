@@ -12,6 +12,7 @@ metrics that need a missing column are skipped.
 | evidence        | verbatim quotes, "||"-separated           | retrieval and citation metrics   |
 | gold_refs       | ";"-separated                             | report                           |
 | gold_pages      | integers, ";"-separated                   | report                           |
+| gold_items      | ";"-separated, aliases "|"-separated      | item recall (list questions)     |
 
 Any other column (category, difficulty, ...) is kept in ``EvalItem.extra`` for grouping.
 """
@@ -21,7 +22,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 REQUIRED = ("id", "question")
-LIST_SEPARATORS = {"doc": ";", "key_points": ";", "evidence": "||", "gold_refs": ";", "gold_pages": ";"}
+LIST_SEPARATORS = {"doc": ";", "key_points": ";", "evidence": "||", "gold_refs": ";", "gold_pages": ";",
+                   "gold_items": ";"}
 SCHEMA = (*REQUIRED, "answerable", "expected_answer", *LIST_SEPARATORS)
 
 
@@ -40,6 +42,7 @@ class EvalItem:
     evidence: list[str] = field(default_factory=list)
     gold_refs: list[str] = field(default_factory=list)
     gold_pages: list[int] = field(default_factory=list)
+    gold_items: list[list[str]] = field(default_factory=list)  # accepted names of each item
     extra: dict[str, str] = field(default_factory=dict)
 
 
@@ -100,5 +103,6 @@ def _item(row: dict[str, str], header: list[str]) -> EvalItem:
         evidence=lists["evidence"],
         gold_refs=lists["gold_refs"],
         gold_pages=[int(p) for p in lists["gold_pages"]],
+        gold_items=[[a.strip() for a in i.split("|") if a.strip()] for i in lists["gold_items"]],
         extra={c: get(c) for c in header if c not in SCHEMA},
     )

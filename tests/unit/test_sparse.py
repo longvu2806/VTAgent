@@ -2,14 +2,14 @@
 
 import pytest
 
-from core.sparse import BgeM3SparseEncoder, BM25Encoder, normalize_numbers, tokenize
+from core.retrieval.sparse import BgeM3SparseEncoder, BM25Encoder, normalize_numbers, tokenize
 
 
 def _bm25(normalize=False):
     return BM25Encoder(k1=1.2, b=0.75, avg_len=10, normalize=normalize)
 
 
-def test_tokenize_adds_adjacent_syllable_pairs():  # the SAD 6.4 example
+def test_tokenize_adds_adjacent_syllable_pairs():
     assert tokenize("Phạt vi phạm 8%") == ["phạt", "vi", "phạm", "8%", "phạt_vi", "vi_phạm", "phạm_8%"]
 
 

@@ -1,9 +1,8 @@
 import type { CitationOut } from "@/api/types";
-import { usePassage } from "@/api/client";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { useUi } from "@/stores/ui";
 
-/** An inline citation: hover shows the passage, click opens it on the source sheet (FR-19, FR-20). */
+/** An inline citation: hover shows the passage, click opens it on the source sheet. */
 export function CitationChip({ citation, all }: { citation: CitationOut; all: CitationOut[] }) {
   const openSource = useUi((s) => s.openSource);
   const active = useUi(
@@ -33,7 +32,6 @@ export function CitationChip({ citation, all }: { citation: CitationOut; all: Ci
 }
 
 function Preview({ citation }: { citation: CitationOut }) {
-  const { data } = usePassage(citation.chunk_id);
   return (
     <div className="flex flex-col gap-2 p-3">
       <div className="text-xs text-muted-foreground">
@@ -41,7 +39,7 @@ function Preview({ citation }: { citation: CitationOut }) {
         {citation.section}
         {citation.page !== null && `, trang ${citation.page}`}
       </div>
-      <p className="line-clamp-5 font-serif text-[0.85rem] leading-relaxed">{data?.text ?? "Đang tải đoạn trích…"}</p>
+      <p className="line-clamp-5 font-serif text-[0.85rem] leading-relaxed">{citation.text}</p>
     </div>
   );
 }

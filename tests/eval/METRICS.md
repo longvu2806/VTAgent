@@ -22,7 +22,7 @@ are computed through RAGAS in `ragas_judge.py`.
 
 ## 1. The metric set
 
-16 metrics in 6 tiers. **Primary** metrics go into the ablation table (R0–R5);
+16 metrics in 6 tiers. **Primary** metrics go into the results table;
 **secondary** ones diagnose and cross-check.
 
 | # | Tier | Metric | Report name | Method | Role |
@@ -32,9 +32,10 @@ are computed through RAGAS in `ragas_judge.py`.
 | 3 | | nDCG@k | `ndcg_at_k` | Code | Secondary |
 | 4 | | Context Precision | `context_precision` | RAGAS | Secondary: cross-check of 1–3 |
 | 5 | | Context Recall | `context_recall` | RAGAS | Secondary: cross-check of 1 |
-| 6 | Answer Correctness | **Factual Correctness** | `factual_correctness` | RAGAS | ⭐ Primary |
+| 6 | Answer Correctness | **Factual Correctness** (with Factual Precision, Factual Recall) | `factual_correctness`, `factual_precision`, `factual_recall` | RAGAS | ⭐ Primary |
 | 7 | | Semantic Similarity | `semantic_similarity` | RAGAS (embeddings only) | Secondary |
 | 8 | | Number Match | `number_match` | Code | Secondary |
+| 8b | | Item Recall | `item_recall` | Code | ⭐ Primary for archive-wide list questions |
 | 9 | Grounding & Citation | **Faithfulness** | `faithfulness` | RAGAS | ⭐ Primary |
 | 10 | | Citation F1 (with Citation Precision, Citation Recall) | `citation_f1`, `citation_precision`, `citation_recall` | Code | ⭐ Primary |
 | 11 | | Citation Validity | `citation_validity` | Code | Secondary |
@@ -51,7 +52,7 @@ Rules behind the split:
 - Where the meaning of an answer must be understood, use an LLM judge, and validate it
   against human labels (section 10).
 - Report every primary metric with a 95 % confidence interval and break results down by
-  question category: R0 already retrieves 93 % of the evidence, so differences between
+  question category: the baseline already retrieves 93 % of the evidence, so differences between
   configurations show mainly per category.
 
 Removed from earlier versions: *key point coverage* (lexical word overlap; it scored a
@@ -111,21 +112,21 @@ A chunk is **relevant** to a question when it contains at least one of its quote
 
 ### Retrieved chunks
 
-The chunks the search returned, in rank order. R0 shows them to the LLM as they are, so
+The chunks the search returned, in rank order. The baseline shows them to the LLM as they are, so
 they are also its **contexts** (`contexts` in the record, labelled `[S1]`, `[S2]`, … in the
-prompt). R0 stores the top 5.
+prompt). The baseline stores the top 5.
 
-From R1 on, the search returns child chunks (one Khoản each) and context assembly swaps
-them for their parent articles before the LLM reads them, in document order (SAD 6.7).
+With structured chunking, the search returns child chunks (one Khoản each) and context assembly swaps
+them for their parent articles before the LLM reads them, in document order.
 The record then keeps both:
 
 - `retrieved`: the child chunks by rank. The code retrieval metrics (§4.1–4.3) use these,
-  so they measure the search itself and stay comparable with R0: a whole article would
+  so they measure the search itself and stay comparable with the baseline: a whole article would
   contain the evidence more often and inflate recall, and document order has no ranks.
 - `contexts`: the assembled sources the LLM read. Citation metrics and every judge metric
   (context precision and recall included) use these.
 
-With hybrid search (R3), `score` is the RRF fusion score. With reranking (R4), `retrieved`
+With hybrid search, `score` is the RRF fusion score. With reranking, `retrieved`
 holds the top-k child chunks after reranking, and `score` is the reranker's relevance
 in [0, 1]. The retrieval metrics therefore measure the chunks the LLM actually reads.
 
@@ -169,7 +170,7 @@ MRR   = mean of rr(q)
 ```
 
 Example (question 74): rank 1 irrelevant, rank 2 relevant → 0.5. Models attend most to
-what they read first; reranking (R4) should raise this value.
+what they read first; reranking should raise this value.
 
 ### 4.3 `ndcg_at_k`: are the relevant chunks ranked first?
 
@@ -231,6 +232,20 @@ precision = TP / (TP + FP),  recall = TP / (TP + FN),  F1 = 2PR / (P + R)
 Applies to answerable questions with an `expected_answer`. A refusal of an answerable
 question scores 0. Listed as a failure when the score is 0.
 
+The same judge calls also give the two directions, to tell an answer that says too much
+from one that says too little:
+
+- `factual_precision` = answer claims supported by the reference / answer claims. Low
+  when the answer adds claims the reference lacks, *including correct details the short
+  reference leaves out*: read it next to `faithfulness`. In dev_r4h, 54 % of the
+  unsupported answer claims were backed by the retrieved chunks.
+- `factual_recall` = reference claims covered by the answer / reference claims: what the
+  answer misses. This is not RAGAS's recall above, whose numerator TP counts *answer*
+  claims, so a long answer raises it. F1 therefore is not exactly the harmonic mean of
+  these two.
+
+Either is not applicable (None) when its side yields no claims.
+
 ### 5.2 `semantic_similarity` (RAGAS, embeddings only): how close in meaning?
 
 Cosine similarity between the embeddings of the answer and the reference answer, using
@@ -253,6 +268,20 @@ number_match(q) = |numbers(key points) ∩ numbers(answer)| / |numbers(key point
 
 A hard check that a judge cannot talk around: a missing age, distance or percentage
 shows directly. Listed as a failure when below 1.
+
+### 5.4 `item_recall`: does a list answer name every item?
+
+Applies to answerable questions with `gold_items` (archive-wide list, count, relation and
+entity questions). Each item carries its accepted names, e.g.
+`Nghị định 310/2025/NĐ-CP|310/2025`; it counts as named when one of them appears in the
+normalised answer as whole words.
+
+```
+item_recall(q) = |gold items named in the answer| / |gold items|
+```
+
+Wrong extra items are not penalised here: read it next to `factual_precision`. Listed as a
+failure when below 1.
 
 ## 6. Grounding and citation
 
@@ -363,7 +392,7 @@ Share of successful records cut at the LLM time limit (`VTAGENT_LLM_TIMEOUT_S`).
 ### Which questions are judged
 
 Only answerable questions; refusals of unanswerable ones are measured in code. Also:
-`context_precision`, `context_recall`, `factual_correctness` and `semantic_similarity`
+`context_precision`, `context_recall`, the three factual metrics and `semantic_similarity`
 need an `expected_answer`; the context metrics and `faithfulness` need retrieved chunks;
 `faithfulness` skips refusals and answers cut at the time limit (a cut repetition loop
 has no complete claims, and its verdict overflows `max_tokens`). A judge result of NaN
@@ -401,7 +430,7 @@ the judge is considered unreachable and the remaining calls are skipped.
 OpenRouter may route one model to several providers; set `providers` in `score.toml` to
 pin one so reruns are judged by the same backend. Providers also update the model behind
 a name (DeepSeek's `deepseek-v4-flash` may now serve V4.1): keep one model id for every
-configuration R0–R5 and report it with the scoring date.
+configuration and report it with the scoring date.
 
 ### Judge noise (measured)
 
@@ -409,7 +438,7 @@ Temperature 0 does not make the judge deterministic. Judging the same 8 answers 
 times (DeepSeek `deepseek-flash`, 2026-10-09) gave means that moved by up to 0.07
 (faithfulness 0.69 / 0.73 / 0.76) and single questions that moved by up to 0.52. The
 cache freezes one draw, so a report is reproducible, but a difference between two
-configurations is only meaningful if it exceeds this noise: judge R0 two or three times
+configurations is only meaningful if it exceeds this noise: judge the baseline two or three times
 to estimate it, and report judge metrics with confidence intervals.
 
 ### Validation (required before reporting judge metrics)
@@ -436,7 +465,7 @@ is free.
 |---|---|---|---|
 | `recall_at_k`, `mrr`, `ndcg_at_k` | yes | `evidence` | answerable |
 | `context_precision`, `context_recall` | yes | `expected_answer` | answerable with chunks |
-| `factual_correctness`, `semantic_similarity` | yes | `expected_answer` | answerable |
+| `factual_correctness`, `factual_precision`, `factual_recall`, `semantic_similarity` | yes | `expected_answer` | answerable |
 | `number_match` | yes | `key_points` | answerable, with numbers |
 | `faithfulness` | no | – | answerable, not refused, with chunks |
 | `citation_precision`, `citation_recall`, `citation_f1` | yes | `evidence` | answerable |
@@ -475,7 +504,7 @@ free and offline). Report the parameter values with any published number.
 | The judge is an LLM | Verdicts are noisy and may be biased | Temperature 0, cache, different model family, kappa validation |
 | Evidence quotes are hand-picked | A missing quote makes recall look better | Cross-check with `context_recall`; the dataset builder checks quotes against the source |
 | Larger chunks contain quotes more easily | Recall favours coarse chunking | Report mean `input_tokens` next to retrieval metrics |
-| `recall_at_k` is capped by what the run stored | R0 stores 5 chunks, so recall@40 cannot be computed | Pipelines with reranking must store their candidates |
+| `recall_at_k` is capped by what the run stored | The baseline stores 5 chunks, so recall@40 cannot be computed | Pipelines with reranking must store their candidates |
 | Refusal detection is a prefix match | A refusal worded differently counts as an answer | Add phrases to `refusal_phrases` |
 | `semantic_similarity` ignores negation and numbers | Contradictory answers can score high | Reference only |
 | Single-document corpus | Retrieval is easier than with several documents | State it; the contract dataset adds documents |
@@ -485,9 +514,9 @@ free and offline). Report the parameter values with any published number.
 
 | Metric | Needs |
 |---|---|
-| Recall@40 | Pipelines that expose their candidate list (R3/R4) |
+| Recall@40 | Pipelines that expose their candidate list (hybrid search, reranking) |
 | Confidence intervals and run comparison | A compare script over several runs (bootstrap) |
-| Calculation Accuracy, Risk Detection Precision / Recall, Profile Field Accuracy, JSON Validity Rate, LLM Calls per Query | Multi-agent pipeline (R5) and the contract dataset with new columns |
+| Calculation Accuracy, Risk Detection Precision / Recall, Profile Field Accuracy, JSON Validity Rate, LLM Calls per Query | Multi-agent pipeline and the contract dataset with new columns |
 
 ## 15. Adding a metric
 

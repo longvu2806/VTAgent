@@ -10,14 +10,7 @@ import { queryClient } from "@/lib/query";
 import "./index.css";
 import { router } from "./router";
 
-async function enableMocks() {
-  if (import.meta.env.VITE_MOCK !== "1") return;
-  const { worker } = await import("./mocks/browser");
-  await worker.start({ onUnhandledFrame: "bypass", quiet: true });
-}
-
-enableMocks().then(() => {
-  createRoot(document.getElementById("root")!).render(
+createRoot(document.getElementById("root")!).render(
     <StrictMode>
       {/* The theme script only matters for server rendering; as a data block React does not flag it. */}
       <ThemeProvider
@@ -35,5 +28,4 @@ enableMocks().then(() => {
         </QueryClientProvider>
       </ThemeProvider>
     </StrictMode>,
-  );
-});
+);

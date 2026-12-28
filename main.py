@@ -1,4 +1,4 @@
-"""VTAgent command line — index documents, ask questions through the agent graph (configs R0–R4, see .env.example)."""
+"""VTAgent command line — index documents, ask questions through the configured agent (see .env.example)."""
 
 import argparse
 from pathlib import Path
@@ -7,8 +7,8 @@ from rich.markdown import Markdown
 from rich.table import Table
 
 from config import settings
-from core.agent_factory import build_ingestor, build_query_graph
-from core.parsing import UnsupportedDocumentError
+from core.agent_factory import build_agent, build_ingestor
+from core.ingestion.parsing import UnsupportedDocumentError
 from observability import console, log, setup_logging
 
 
@@ -30,21 +30,18 @@ def main() -> None:
 
 
 def _ingest(paths: list[Path]) -> None:
-    ingestor = build_ingestor()
     for path in paths:
         if not path.is_file():
             console.print(f"[red]not found:[/] {path}")
-            continue
-        try:
-            record = ingestor.ingest(path)
-        except UnsupportedDocumentError as e:
-            console.print(f"[red]rejected:[/] {e}")
-            continue
-        console.print(f"[green]indexed[/] {record.source} → {record.doc_id} ({record.n_chunks} chunks)")
+    for _, result in build_ingestor().ingest_many([p for p in paths if p.is_file()]):
+        if isinstance(result, UnsupportedDocumentError):
+            console.print(f"[red]rejected:[/] {result}")
+        else:
+            console.print(f"[green]indexed[/] {result.source} → {result.version_id} ({result.n_chunks} chunks)")
 
 
 def _ask(question: str) -> None:
-    answer = build_query_graph().ask(question)
+    answer = build_agent().ask(question)
     console.print(Markdown(answer.text))
     if answer.citations:
         table = Table("Label", "Source", "Section", "Page", "Text")

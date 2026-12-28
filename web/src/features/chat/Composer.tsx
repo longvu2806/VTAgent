@@ -1,10 +1,8 @@
-import { ArrowUpIcon, FileTextIcon, SquareIcon, XIcon } from "lucide-react";
+import { ArrowUpIcon, SquareIcon } from "lucide-react";
 import { useState } from "react";
-import { useDocuments } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { UploadChip } from "@/features/documents/UploadChip";
 import { useUploads } from "@/features/documents/uploads";
-import { useUi } from "@/stores/ui";
 import { AttachMenu } from "./AttachMenu";
 
 interface Props {
@@ -16,10 +14,7 @@ interface Props {
 
 export function Composer({ onSend, onStop, running = false, autoFocus }: Props) {
   const [text, setText] = useState("");
-  const { scope, toggleScope } = useUi();
   const uploads = useUploads((s) => s.items);
-  const { data: documents = [] } = useDocuments();
-  const scoped = documents.filter((d) => scope.includes(d.id));
 
   const send = () => {
     const question = text.trim();
@@ -36,19 +31,10 @@ export function Composer({ onSend, onStop, running = false, autoFocus }: Props) 
         send();
       }}
     >
-      {(uploads.length > 0 || scoped.length > 0) && (
+      {uploads.length > 0 && (
         <div className="flex flex-wrap gap-1.5 px-1">
           {uploads.map((u) => (
             <UploadChip key={u.jobId} upload={u} />
-          ))}
-          {scoped.map((d) => (
-            <span key={d.id} className="flex max-w-64 items-center gap-1.5 rounded-md bg-secondary py-1 pr-1 pl-2 text-xs">
-              <FileTextIcon className="size-3.5 shrink-0 text-ink" />
-              <span className="truncate">{d.title}</span>
-              <button type="button" aria-label={`Bỏ ${d.title} khỏi phạm vi`} onClick={() => toggleScope(d.id)}>
-                <XIcon className="size-3.5" />
-              </button>
-            </span>
           ))}
         </div>
       )}
@@ -63,7 +49,7 @@ export function Composer({ onSend, onStop, running = false, autoFocus }: Props) 
           }
         }}
         rows={1}
-        placeholder={scoped.length ? "Hỏi trong các tài liệu đã chọn" : "Hỏi về tài liệu đã nạp"}
+        placeholder="Hỏi về tài liệu của tổ chức"
         aria-label="Câu hỏi"
         className="field-sizing-content max-h-48 min-h-10 resize-none bg-transparent px-1.5 py-1 text-[1rem] outline-none placeholder:text-muted-foreground"
       />

@@ -1,13 +1,82 @@
-# Qdrant server (SAD 4.1). Ollama stays native on Windows to keep iGPU acceleration.
+# VTAgent on one machine: Qdrant, PostgreSQL, the API and the ingest worker.
+#
+#   docker compose up -d qdrant                    # laptop development: Qdrant only, for main.py and the evals
+#   docker compose up -d --build                   # the whole service; models from Ollama on the host (laptop)
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build   # GPU server: vLLM serves them
+#   docker compose run --rm api python main_api.py create-tenant <id> "<name>" <admin email>
+#
+# .env needs POSTGRES_PASSWORD (letters and digits only: it goes into a URL), besides the VTAGENT_* settings.
+# Only the API is published, on 127.0.0.1 unless API_BIND says otherwise; Qdrant and PostgreSQL hold
+# confidential data and stay inside this network (Qdrant also on 127.0.0.1 for the CLI).
+
+x-app: &app
+  build: .
+  image: vtagent
+  restart: unless-stopped
+  env_file: .env
+  environment: &app-env
+    VTAGENT_QDRANT_URL: http://qdrant:6333
+    VTAGENT_DATABASE_URL: postgresql://vtagent:${POSTGRES_PASSWORD:-}@postgres:5432/vtagent
+    VTAGENT_OLLAMA_BASE_URL: http://host.docker.internal:11434  # Ollama on the host (Docker Desktop)
+    VTAGENT_DATA_DIR: /data/work  # the volumes, whatever a laptop's .env says
+    VTAGENT_BLOB_ROOT: /data/blobs
+    VTAGENT_COLLECTION: vtagent_service  # never the collection the CLI and the evals index into
+  extra_hosts:
+    - "host.docker.internal:host-gateway"  # the same name on Linux
+  volumes:
+    - blobs:/data/blobs  # original files
+    - work:/data/work
+    - hf-cache:/cache/hf  # tokenizer and reranker, downloaded once
+  depends_on:
+    postgres:
+      condition: service_healthy
+    qdrant:
+      condition: service_started
+
 services:
   qdrant:
     image: qdrant/qdrant:v1.19.0  # keep the minor version in step with qdrant-client in requirements.txt
-    container_name: vtagent-qdrant
+    container_name: vtagent-qdrant  # the name the laptop's Qdrant has had all along
+    restart: unless-stopped
     ports:
       - "127.0.0.1:6333:6333"  # localhost only: Qdrant has no auth and holds confidential data
     volumes:
       - qdrant_storage:/qdrant/storage  # named volume: Windows bind mounts can corrupt Qdrant data
+
+  postgres:
+    image: postgres:17-alpine
     restart: unless-stopped
+    environment:
+      POSTGRES_USER: vtagent
+      POSTGRES_DB: vtagent
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}  # unset: PostgreSQL refuses to start and says so
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vtagent -d vtagent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  api:
+    <<: *app
+    command: ["python", "main_api.py", "serve", "--host", "0.0.0.0", "--port", "8080"]
+    ports:
+      - "${API_BIND:-127.0.0.1}:${API_PORT:-8080}:8080"  # API_BIND=0.0.0.0 only behind a firewall or an HTTPS proxy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/v1/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  worker:
+    <<: *app
+    command: ["python", "main_worker.py"]
 
 volumes:
   qdrant_storage:
+  pgdata:
+  blobs:
+  work:
+  hf-cache:

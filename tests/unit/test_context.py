@@ -1,7 +1,7 @@
-"""Context assembly: children → parents within the token budget (SAD 6.7)."""
+"""Context assembly: children → parents within the token budget."""
 
-from core.context import assemble
 from core.models import Chunk, RetrievedChunk
+from core.retrieval.context import assemble
 
 
 def _words(text: str) -> int:
